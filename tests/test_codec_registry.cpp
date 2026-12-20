@@ -1,6 +1,6 @@
 // =============================================================================
 // SYNWAVE - tests/test_codec_registry.cpp
-// Copyright (C) 2026 JuanenRac (Electro Hobby 3D)
+// Copyright (C) 2026 JuanenRac (Electro Hobby 3D) <electrohobby3d@gmail.com>
 // GPL-3.0-or-later - see LICENSE
 // =============================================================================
 #include "synwave/codec_registry.hpp"
