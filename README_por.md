@@ -64,12 +64,26 @@ Recebe amostras do SYNWAVE-MEDIA e entrega tramas ao SYNWAVE-MUX. Qual o primeir
 
 Apenas FM, uma portadora, sem amplificador de potência. O trabalho começa ao mesmo tempo pelo caminho FM (áudio estéreo preparado para o composto) e por um modelo de dados DAB+. O SYNWAVE-MUX faz o composto FM e os dados RDS; este repositório apenas codifica e prepara o áudio e a sinalização de serviços.
 
+### Interface de codec encaixável
+
+`include/synwave/codec.hpp` define como se liga um codec de áudio. O SYNWAVE não inclui, não liga nem distribui nenhum codec de áudio real: o áudio DAB+ precisa de HE-AAC, e todo o codificador aberto para ele tem condições de licença ou de patentes incompatíveis com a GPL deste projeto. A interface permite escrever e testar sem ele a montagem das tramas DAB+ (o SYNWAVE-MUX constrói o FIC, o MSC e o multiplex) e deixa o utilizador encaixar o codec que escolher, fornecido à parte e nunca adicionado a este repositório.
+
+- `CodecConfig`: taxa de amostragem PCM, canais (1 ou 2), débito binário alvo (de 8 a 384 kbps) e amostras por canal numa trama (960 é o comprimento da trama DAB+). `validate()` verifica os intervalos.
+- `PcmFrame`: uma trama de valores de vírgula flutuante entrelaçados entre -1 e +1, exatamente `frame_samples * channels` valores.
+- `AccessUnit`: os bytes que um codec produziu para uma trama.
+- `Codec` (abstrato): `name()`, `test_only()`, `state()`, `configure()`, `encode()`, `flush()`, `reset()`. Os métodos que podem falhar devolvem uma cadeia vazia em caso de sucesso e o problema no caso contrário. O estado é `Unconfigured`, `Ready` ou `Failed`; uma codificação falhada deixa o codec em `Failed` sem acrescentar nada, e só `reset()` o recupera.
+- `NullTestCodec` (`null-test`): não comprime. Cada unidade de acesso é a trama em PCM de 16 bits little-endian. Existe só para testes no computador anfitrião, declara `test_only()` e o catálogo recusa-o a menos que `allow_test_codecs` esteja ativo. Nunca o use para transmitir.
+- `CodecCatalog`: cria um codec configurado pelo nome a partir das fábricas nele registadas. O nome `none` (por omissão) não cria nada.
+- `parse_codec_selection()`: lê o nome do codec, `allow_test_codecs` e os valores de `CodecConfig` de um texto de configuração; veja `docs/examples/codec.conf`. Todos os valores estão no ficheiro, nenhum no código.
+
+Um módulo implementa `Codec`, regista uma fábrica no catálogo e escolhe-se com `codec = <nome>`. Nada disto correu com um codec real nem em hardware SYNWAVE.
+
 ## 🔧 O que existe hoje
 
 - Entrada de áudio: PCM entrelaçado (16 bits, 24 bits, vírgula flutuante de 32 bits; mono ou estéreo) convertido em valores de vírgula flutuante, com as taxas de amostragem permitidas lidas de um texto de configuração.
 - Caminho FM: pré-ênfase de 50 us (por omissão) ou 75 us, ou nenhuma, a funcionar a 96 kHz ou mais; o áudio com outra taxa tem de ser reamostrado antes.
 - DAB+: um modelo de dados de multiplex, serviços, componentes e texto de etiqueta dinâmica, com validação e leitor de texto. Sem codificação DAB+.
-- Um registo de codecs em C++ que informa que ainda não há nenhum. Não existe codificador.
+- Um registo de codecs em C++ que informa que ainda não há nenhum, e a interface de codec encaixável descrita acima. Não existe nenhum codec de áudio real.
 
 Todas as definições vêm de textos de configuração, veja `docs/examples/`. Tudo corre num computador anfitrião com dados sintéticos; ainda nada correu em hardware SYNWAVE.
 
