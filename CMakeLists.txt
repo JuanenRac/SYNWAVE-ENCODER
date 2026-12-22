@@ -32,3 +32,5 @@ target_compile_definitions(test_dab_model PRIVATE SYNWAVE_ENCODER_EXAMPLE_ENSEMB
 synwave_test(test_codec_limits)
 synwave_test(test_codec)
 target_compile_definitions(test_codec PRIVATE SYNWAVE_ENCODER_EXAMPLE_CODEC="${CMAKE_CURRENT_SOURCE_DIR}/docs/examples/codec.conf")
+synwave_test(test_front_end_limits)
+synwave_test(test_dab_limits)

@@ -21,7 +21,8 @@ constexpr double kPreemphasisMinRateHz = 96000.0;
 class Preemphasis {
 public:
     Preemphasis(double tau_us, double pole_us, double sample_rate_hz) {
-        if (tau_us < 0.0 || !(pole_us > 0.0) || !(sample_rate_hz > 0.0)) {
+        if (!std::isfinite(tau_us) || tau_us < 0.0 || !std::isfinite(pole_us) || !(pole_us > 0.0) || !std::isfinite(sample_rate_hz) ||
+            !(sample_rate_hz > 0.0)) {
             throw std::invalid_argument("pre-emphasis needs a time constant of 0 or more, a positive pole and a positive rate");
         }
         if (tau_us == 0.0) {
