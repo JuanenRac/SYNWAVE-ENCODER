@@ -10,6 +10,8 @@ All notable changes to this project are documented here.
 - FM pre-emphasis (`include/synwave/preemphasis.hpp`): 50 us or 75 us, or off, as a first-order filter with pre-warped corner frequencies; it refuses sample rates below 96 kHz.
 - Front-end configuration text (`include/synwave/encoder_config.hpp`, example in `docs/examples/encoder.conf`): input format and rate, allowed sample rates, the rate of the FM path, pre-emphasis (default 50 us) and which paths are on (FM on, DAB+ off by default).
 - DAB+ data model (`include/synwave/dab_model.hpp`, example in `docs/examples/ensemble.conf`): ensemble, services, audio components and dynamic label text, with validation of identifiers, labels and short labels, bit rates, protection profiles and the 864 capacity units of the ensemble, and a reader for a sectioned text. No DAB+ coding yet.
+- Pluggable codec interface (`include/synwave/codec.hpp`, documented in `docs/ARCHITECTURE.md`, example in `docs/examples/codec.conf`): configuration, PCM input frame, access-unit output and state, a catalog that creates codecs by name, and a codec that does not compress (`null-test`) for host tests only, refused unless `allow_test_codecs` is on. No real audio codec is included or linked.
+- Host tests for the codec interface (`tests/test_codec.cpp`): states, round trip, wrong frames, range checks, configuration text and catalog.
 - Host tests for all of the above, including the digital pre-emphasis response against the analogue one.
 - The multiplexing of the FM composite and the RDS data belongs to SYNWAVE-MUX; this repository prepares audio and service signalling only.
 
