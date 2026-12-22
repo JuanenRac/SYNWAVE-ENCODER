@@ -13,8 +13,14 @@ All notable changes to this project are documented here.
 - Pluggable codec interface (`include/synwave/codec.hpp`, documented in `docs/ARCHITECTURE.md`, example in `docs/examples/codec.conf`): configuration, PCM input frame, access-unit output and state, a catalog that creates codecs by name, and a codec that does not compress (`null-test`) for host tests only, refused unless `allow_test_codecs` is on. No real audio codec is included or linked.
 - Host tests for the codec interface (`tests/test_codec.cpp`): states, round trip, wrong frames, range checks, configuration text and catalog.
 - Host tests for the limits and failure cases of the codec interface (`tests/test_codec_limits.cpp`): exact range limits, the sample encoding at its edges, refused samples that leave the output untouched, state handling after a failure, settings text edge cases (line ends, repeated keys, all-or-nothing on error, exact messages) and the catalog with a plug-in that is not the test codec. No audio is coded.
+- Host tests for the limits and failure cases of the front end (`tests/test_front_end_limits.cpp`): the sample conversion at its edges and on refusal (nothing left behind), the channel split, pre-emphasis with settings that are not usable, its reset and stability, exact limits and messages of the configuration text, all-or-nothing on error and the shared text helpers.
+- Host tests for the limits and failure cases of the DAB+ data model (`tests/test_dab_limits.cpp`): exact label, identifier, bit-rate and capacity limits, the order and wording of the checks, and the sectioned text (numbers, sections, line numbers, all-or-nothing on error).
 - Host tests for all of the above, including the digital pre-emphasis response against the analogue one.
 - The multiplexing of the FM composite and the RDS data belongs to SYNWAVE-MUX; this repository prepares audio and service signalling only.
+
+### Fixed
+
+- The pre-emphasis filter now refuses a time constant, a pole or a sample rate that is not a finite number (before, a NaN time constant or an infinite value built a filter that returned NaN or silence).
 
 ### Changed
 
