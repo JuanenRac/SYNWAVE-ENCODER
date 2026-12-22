@@ -60,16 +60,25 @@ SYNWAVE ist ein Projekt für einen digitalen FM- (87-108 MHz) und DAB-Sender und
 
 Es nimmt Samples von SYNWAVE-MEDIA und übergibt Frames an SYNWAVE-MUX. Welcher Codec zuerst kommt und die Patentlage sind noch offen.
 
+### Umfang des ersten Laborschritts
+
+Nur FM, ein Träger, kein Leistungsverstärker. Die Arbeit beginnt gleichzeitig beim FM-Pfad (für das Composite aufbereitetes Stereo-Audio) und bei einem DAB+-Datenmodell. SYNWAVE-MUX erzeugt das FM-Composite und die RDS-Daten; dieses Repository codiert und bereitet nur Audio und Dienstsignalisierung auf.
+
 ## 🔧 Was heute vorhanden ist
 
-Ein Codec-Verzeichnis in C++, das meldet, dass noch kein Codec vorhanden ist, mit Tests. Es gibt keinen Encoder.
+- Audioeingang: verschachteltes PCM (16 Bit, 24 Bit, 32 Bit Gleitkomma; Mono oder Stereo), in Gleitkommawerte umgewandelt; die zulässigen Abtastraten stammen aus einem Konfigurationstext.
+- FM-Pfad: Preemphasis von 50 us (Standard) oder 75 us oder keine, arbeitet bei 96 kHz oder mehr; Audio mit anderer Rate muss vorher neu abgetastet werden.
+- DAB+: ein Datenmodell aus Ensemble, Diensten, Komponenten und dynamischem Labeltext, mit Validierung und Textleser. Keine DAB+-Codierung.
+- Ein Codec-Verzeichnis in C++, das meldet, dass noch kein Codec vorhanden ist. Es gibt keinen Encoder.
+
+Alle Einstellungen kommen aus Konfigurationstexten, siehe `docs/examples/`. Alles läuft auf einem Host mit synthetischen Daten; auf SYNWAVE-Hardware ist noch nichts gelaufen.
 
 ## 📊 Projektstatus
 
 | Punkt | Stand |
 |---|---|
 | Grundgerüst, Tests und CI | 🟡 |
-| Funktionen | 💡 |
+| Funktionen | 🟡 |
 | Prüfung auf echter Hardware | 🔴 |
 
 🟡 begonnen, 💡 geplant, 🔴 nicht erfolgt.
