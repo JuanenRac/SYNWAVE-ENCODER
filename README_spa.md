@@ -26,7 +26,7 @@ GPL-3.0-or-later - see LICENSE
 <p align="center">
   <img src="https://img.shields.io/badge/License-GPL%203.0--or--later-D90429.svg" alt="GPL-3.0-or-later">
   <img src="https://img.shields.io/badge/Language-C%2B%2B20-5E656E.svg" alt="Language: C++20">
-  <img src="https://img.shields.io/badge/Version-0.0.1-D90429.svg" alt="Version: 0.0.1">
+  <img src="https://img.shields.io/badge/Version-0.0.2-D90429.svg" alt="Version: 0.0.2">
   <img src="https://img.shields.io/badge/Maturity-scaffolding-0B0B0D.svg" alt="Maturity: scaffolding">
 </p>
 
@@ -40,7 +40,7 @@ GPL-3.0-or-later - see LICENSE
 
 | | |
 |---|---|
-| Versión | `0.0.1` |
+| Versión | `0.0.2` |
 | Madurez | Esqueleto |
 | Tecnología | C++20 |
 | Destino | Linux en el módulo de cómputo |
@@ -58,7 +58,7 @@ SYNWAVE es un proyecto de transmisor y excitador digital FM (87-108 MHz) y DAB (
   <img src="images/architecture.svg" alt="Arquitectura" width="100%">
 </p>
 
-Toma muestras de SYNWAVE-MEDIA y entrega tramas a SYNWAVE-MUX. Qué códec va primero y su situación de patentes siguen abiertos.
+Toma las muestras de SYNWAVE-MEDIA y entrega las tramas a SYNWAVE-MUX. El equipo no incluye códec DAB+: el múltiplex DAB llega ya codificado (ETI o EDI) y cada usuario puede añadir un codificador DAB+. La primera versión debe llevar un procesador de audio multibanda completo para FM, todavía sin escribir.
 
 ### Alcance del primer paso de laboratorio
 

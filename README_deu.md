@@ -26,7 +26,7 @@ GPL-3.0-or-later - see LICENSE
 <p align="center">
   <img src="https://img.shields.io/badge/License-GPL%203.0--or--later-D90429.svg" alt="GPL-3.0-or-later">
   <img src="https://img.shields.io/badge/Language-C%2B%2B20-5E656E.svg" alt="Language: C++20">
-  <img src="https://img.shields.io/badge/Version-0.0.1-D90429.svg" alt="Version: 0.0.1">
+  <img src="https://img.shields.io/badge/Version-0.0.2-D90429.svg" alt="Version: 0.0.2">
   <img src="https://img.shields.io/badge/Maturity-scaffolding-0B0B0D.svg" alt="Maturity: scaffolding">
 </p>
 
@@ -40,7 +40,7 @@ GPL-3.0-or-later - see LICENSE
 
 | | |
 |---|---|
-| Version | `0.0.1` |
+| Version | `0.0.2` |
 | Reifegrad | Grundgerüst |
 | Technik | C++20 |
 | Ziel | Linux auf dem Rechenmodul |
@@ -58,7 +58,7 @@ SYNWAVE ist ein Projekt für einen digitalen FM- (87-108 MHz) und DAB-Sender und
   <img src="images/architecture.svg" alt="Architektur" width="100%">
 </p>
 
-Es nimmt Samples von SYNWAVE-MEDIA und übergibt Frames an SYNWAVE-MUX. Welcher Codec zuerst kommt und die Patentlage sind noch offen.
+Es übernimmt Samples von SYNWAVE-MEDIA und übergibt Frames an SYNWAVE-MUX. Das Gerät enthält keinen DAB+-Codec: ein DAB-Multiplex kommt bereits kodiert an (ETI oder EDI), und jeder Nutzer kann einen DAB+-Encoder ergänzen. Die erste Version soll einen vollständigen Multiband-Audioprozessor für FM haben, der noch nicht geschrieben ist.
 
 ### Umfang des ersten Laborschritts
 

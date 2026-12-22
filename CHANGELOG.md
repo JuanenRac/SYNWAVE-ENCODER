@@ -4,6 +4,8 @@ All notable changes to this project are documented here.
 
 ## [Unreleased]
 
+## [0.0.2] - First release
+
 ### Added
 
 - Audio input interface (`include/synwave/audio_input.hpp`): interleaved little-endian PCM, mono or stereo, 16-bit, 24-bit or 32-bit float, converted to floats between -1 and +1, with checks for partial frames, channel counts and non-finite values.
