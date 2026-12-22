@@ -45,7 +45,8 @@ bool silent(const std::vector<std::uint8_t>& au, bool stereo) {
         }
         std::size_t count = get(4);
         if (count == 15) {
-            count += get(8) - 1;
+            count += get(8);
+            --count;  // count 15 and the extra byte, less one
         }
         for (std::size_t i = 0; i < count; ++i) {
             const unsigned byte = get(8);
