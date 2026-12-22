@@ -26,7 +26,7 @@ GPL-3.0-or-later - see LICENSE
 <p align="center">
   <img src="https://img.shields.io/badge/License-GPL%203.0--or--later-D90429.svg" alt="GPL-3.0-or-later">
   <img src="https://img.shields.io/badge/Language-C%2B%2B20-5E656E.svg" alt="Language: C++20">
-  <img src="https://img.shields.io/badge/Version-0.0.1-D90429.svg" alt="Version: 0.0.1">
+  <img src="https://img.shields.io/badge/Version-0.0.2-D90429.svg" alt="Version: 0.0.2">
   <img src="https://img.shields.io/badge/Maturity-scaffolding-0B0B0D.svg" alt="Maturity: scaffolding">
 </p>
 
@@ -40,7 +40,7 @@ GPL-3.0-or-later - see LICENSE
 
 | | |
 |---|---|
-| バージョン | `0.0.1` |
+| バージョン | `0.0.2` |
 | 成熟度 | 骨組み |
 | 技術構成 | C++20 |
 | 対象 | 演算モジュール上の Linux |
@@ -58,7 +58,7 @@ SYNWAVE は、外部増幅器向けの小信号 RF 出力を持つデジタル F
   <img src="images/architecture.svg" alt="アーキテクチャ" width="100%">
 </p>
 
-SYNWAVE-MEDIA からサンプルを受け取り、SYNWAVE-MUX にフレームを渡します。最初に扱うコーデックと特許の扱いは未定です。
+SYNWAVE-MEDIA からサンプルを受け取り、SYNWAVE-MUX にフレームを渡します。装置は DAB+ コーデックを含みません。DAB 多重は符号化済み（ETI または EDI）で届き、利用者は各自 DAB+ エンコーダーを追加できます。最初の版には FM 用の本格的なマルチバンド音声プロセッサを載せる予定ですが、まだ書かれていません。
 
 ### 最初の実験段階の範囲
 

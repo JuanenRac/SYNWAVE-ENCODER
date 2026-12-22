@@ -4,6 +4,8 @@ All notable changes to this project are documented here.
 
 ## [Unreleased]
 
+## [0.0.2] - First release
+
 ### Added
 
 - Multiband FM audio processor (`include/synwave/fm_processor.hpp`, documented in `docs/PROCESSOR.md`): 48 kHz stereo in, 192 kHz stereo with pre-emphasis out, fixed latency (4.5 ms with the default settings). Low cut, phase rotator, slow level control with a silence gate, five bands with compressor and look-ahead limiter, pre-emphasis, limiter of the pre-emphasis boost, clipper with a 15 kHz filter and overshoot correction, and a final limiter: no sample leaves above the configured ceiling. Simulated on a computer only; nothing has run on SYNWAVE hardware or been judged by listening.

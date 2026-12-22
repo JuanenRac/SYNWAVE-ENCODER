@@ -2,7 +2,7 @@
 
 The encoding engines of SYNWAVE, developed by the project.
 
-It takes samples from SYNWAVE-MEDIA and hands frames to SYNWAVE-MUX. Which codec comes first and its patent situation are still open.
+It takes samples from SYNWAVE-MEDIA and hands frames to SYNWAVE-MUX. The equipment includes no DAB+ codec: a DAB multiplex arrives already coded (ETI or EDI) and each user can add a DAB+ encoder. The first version is to have a full multiband audio processor for FM, not written yet.
 
 Flow: SYNWAVE-MEDIA (samples) -> SYNWAVE-ENCODER (codec registry) -> SYNWAVE-MUX (frames).
 
