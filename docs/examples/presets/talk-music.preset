@@ -1,0 +1,23 @@
+# SYNWAVE-ENCODER sound preset. Speech with music.
+# A starting point for listening, not a proven value. Every setting must be present, or the preset is refused.
+preset_format = 1
+name = talk-music
+version = 1
+
+input_gain_db = 0
+low_cut_hz = 40
+phase_rotator = true
+agc_enabled = true
+agc_target_dbfs = -18
+agc_up_db_per_s = 1
+agc_down_db_per_s = 3
+agc_range_db = 12
+agc_gate_dbfs = -45
+crossover_hz = 120, 500, 2000, 6000
+ratio = 3
+threshold_db = -18, -18, -18, -18, -18
+attack_ms = 30, 17, 10, 5, 3
+release_ms = 400, 250, 160, 110, 80
+band_ceiling_db = 0, 0, 0, 0, 0
+band_gain_db = -1, 0, 0.5, 0.5, 0
+drive_db = 0

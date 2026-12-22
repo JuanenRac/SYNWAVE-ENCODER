@@ -34,6 +34,23 @@ synwave_test(test_codec)
 target_compile_definitions(test_codec PRIVATE SYNWAVE_ENCODER_EXAMPLE_CODEC="${CMAKE_CURRENT_SOURCE_DIR}/docs/examples/codec.conf")
 synwave_test(test_front_end_limits)
 synwave_test(test_dab_limits)
+
+# The FM audio processor. Its tests run a good deal of audio, so they are optimised even in a Debug build.
+synwave_test(test_processor_filters)
+synwave_test(test_processor_settings)
+target_compile_definitions(test_processor_settings PRIVATE SYNWAVE_ENCODER_EXAMPLES="${CMAKE_CURRENT_SOURCE_DIR}/docs/examples")
+synwave_test(test_fm_processor)
+
+add_executable(processor_sim tools/processor_sim.cpp)
+target_include_directories(processor_sim PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}/include")
+if(NOT MSVC)
+  foreach(target test_processor_filters test_fm_processor processor_sim)
+    target_compile_options(${target} PRIVATE -O2)
+  endforeach()
+endif()
+add_test(NAME processor_sim
+         COMMAND processor_sim --station "${CMAKE_CURRENT_SOURCE_DIR}/docs/examples/processor.conf"
+                 --preset "${CMAKE_CURRENT_SOURCE_DIR}/docs/examples/presets/talk-music.preset" --signal bursts --seconds 2)
 synwave_test(test_dabplus_superframe)
 synwave_test(test_dab_pad)
 target_compile_definitions(test_dab_pad PRIVATE SYNWAVE_ENCODER_EXAMPLE_PAD="${CMAKE_CURRENT_SOURCE_DIR}/docs/examples/pad.conf")
