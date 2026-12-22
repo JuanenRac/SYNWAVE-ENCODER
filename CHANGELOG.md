@@ -6,12 +6,14 @@ All notable changes to this project are documented here.
 
 ### Added
 
-- Multiband FM audio processor (`include/synwave/fm_processor.hpp`, documented in `docs/PROCESSOR.md`): 48 kHz stereo in, 192 kHz stereo with pre-emphasis out, fixed latency (4.5 ms with the default settings). Low cut, phase rotator, slow level control with a silence gate, five bands with compressor and look-ahead limiter, pre-emphasis, limiter of the pre-emphasis boost, clipper with a 15 kHz filter and overshoot correction, and a final limiter: no sample leaves above the configured ceiling. Simulated on a computer only; nothing has run on SYNWAVE hardware or been judged by listening.
-- Minimal chain for a processor that runs short of time: the host reports its load, the chain changes with a crossfade, raises an alarm and returns after a configured stable time.
-- Sound presets (neutral, voice, music, talk with music) and station settings in text files (`docs/examples/presets`, `docs/examples/processor.conf`); a damaged preset or one of another format is refused, and a preset changes on air with a crossfade.
-- Meters of the processor (at most ten readings a second) and a way for a later multiplex power control to turn the output down.
-- Host simulator of the processor (`tools/processor_sim.cpp`), on synthetic signals or raw files.
 - Host tests for the processor: flatness of the band split, the filters, the ceiling under tones, sweeps, noise and bursts at 50 and 75 us, the level left around 19 kHz, silence, a thousand preset changes, the minimal chain and the latency.
+- Host simulator of the processor (`tools/processor_sim.cpp`), on synthetic signals or raw files.
+- Meters of the processor (at most ten readings a second) and a way for a later multiplex power control to turn the output down.
+- Sound presets (neutral, voice, music, talk with music) and station settings in text files (`docs/examples/presets`, `docs/examples/processor.conf`); a damaged preset or one of another format is refused, and a preset changes on air with a crossfade.
+- Minimal chain for a processor that runs short of time: the host reports its load, the chain changes with a crossfade, raises an alarm and returns after a configured stable time.
+- Multiband FM audio processor (`include/synwave/fm_processor.hpp`, documented in `docs/PROCESSOR.md`): 48 kHz stereo in, 192 kHz stereo with pre-emphasis out, fixed latency (4.5 ms with the default settings). Low cut, phase rotator, slow level control with a silence gate, five bands with compressor and look-ahead limiter, pre-emphasis, limiter of the pre-emphasis boost, clipper with a 15 kHz filter and overshoot correction, and a final limiter: no sample leaves above the configured ceiling. Simulated on a computer only; nothing has run on SYNWAVE hardware or been judged by listening.
+- DAB+ audio super frame (`include/synwave/dabplus_superframe.hpp`, ETSI TS 102 563): header with its Fire code, access units with their CRC and the Reed-Solomon RS(120, 110) code with virtual interleaving, for 8 to 192 kbit/s, and a reader that checks a super frame without correcting it. It packs access units that a codec plug-in already produced; no audio codec is included and no audio is coded. Host tests in `tests/test_dabplus_superframe.cpp`.
+- Dynamic label and DL Plus in the programme associated data (`include/synwave/dab_pad.hpp`, ETSI EN 300 401 and TS 102 980, example in `docs/examples/pad.conf`): labels of up to 128 bytes in segments with CRC, up to four DL Plus tags, clear display, short and variable size X-PAD with its F-PAD, and the data stream element that carries it in a DAB+ access unit (TS 102 563). Host tests in `tests/test_dab_pad.cpp`. Not tried with a receiver.
 
 ## [0.0.2] - First release
 

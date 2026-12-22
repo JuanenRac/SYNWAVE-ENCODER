@@ -24,11 +24,26 @@ FM only, one carrier, no power amplifier. The work starts on the FM path (stereo
 
 A plug-in implements `Codec`, registers a factory in the catalog and is chosen with `codec = <name>`. Nothing of this has run with a real codec or on SYNWAVE hardware.
 
+## DAB+ audio super frame
+
+`include/synwave/dabplus_superframe.hpp` packs the access units of 120 ms of audio into the super frame of ETSI TS 102 563: the header (audio parameters, access unit positions and Fire code), each access unit with its CRC and the Reed-Solomon RS(120, 110) check bytes with virtual interleaving, 120 bytes for every 8 kbit/s of the sub-channel. The access units must add up to `au_payload_bytes()`, so a codec plug-in has to size them to it. `read_super_frame` checks and unpacks, and does not correct errors. The builder takes access units as they are, so programme associated data has to be in them already. It has not been tried with a real codec or receiver.
+
+## Programme associated data: dynamic label and DL Plus
+
+`include/synwave/dab_pad.hpp` sends a text with the audio: the dynamic label of ETSI EN 300 401 (clause 7.4) and the DL Plus tags command of ETSI TS 102 980.
+
+- `Inserter::set_message` takes a label of up to 128 bytes (UTF-8, or the characters EBU Latin shares with ASCII) and up to four DL Plus tags; `next_pad_field` returns the X-PAD and F-PAD bytes of the next audio frame or access unit and repeats the label until it changes. `clear_display` asks receivers to remove it.
+- The label goes in segments of 16 bytes, each with its CRC, and the whole label before its DL Plus command; toggle and link bits follow the changes. Short X-PAD and variable size X-PAD, one data sub-field per field.
+- `data_stream_element` wraps a PAD field as the first element of a DAB+ access unit (ETSI TS 102 563, clause 5.4). The codec plug-in has to leave room for it, and the PAD of an access unit belongs to the audio of the next one.
+- Settings and label come from a text, see `docs/examples/pad.conf`.
+
+Not done: more than one data sub-field per field, slideshow (MOT), the conversion of other characters to EBU Latin, and the signalling of the application in the FIC, which belongs to the multiplexer. It has not been tried with a receiver or an external analyser.
+
 ## Today
 
 - Audio input: interleaved PCM (16-bit, 24-bit, 32-bit float; mono or stereo) converted to floats, with the allowed sample rates taken from a configuration text.
 - FM path: pre-emphasis of 50 us (default) or 75 us, or none, working at 96 kHz or more; audio at another rate has to be resampled first.
-- DAB+: a data model of ensemble, services, components and dynamic label text, with validation and a text reader. No DAB+ coding.
+- DAB+: a data model of ensemble, services, components and dynamic label text, with validation and a text reader, the packing of already coded access units into audio super frames, and the dynamic label with DL Plus tags as programme associated data. No DAB+ audio coding.
 - A codec registry in C++ that reports that no codec is available yet, and the pluggable codec interface described above. There is no real audio codec.
 
 All settings come from configuration texts, see `docs/examples/`. Everything runs on a host with synthetic data; nothing has run on SYNWAVE hardware.
