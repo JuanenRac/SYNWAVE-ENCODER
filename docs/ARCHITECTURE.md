@@ -22,6 +22,8 @@ FM only, one carrier, no power amplifier. The work starts on the FM path (stereo
 - `CodecCatalog`: creates a configured codec by name from the factories registered in it. The name `none` (the default) creates nothing.
 - `parse_codec_selection()`: reads the codec name, `allow_test_codecs` and the `CodecConfig` values from a configuration text; see `docs/examples/codec.conf`. All values are in the file, none in the code.
 
+An external encoder that runs as a program of its own, and the first stages of an encoder of our own (which cannot code audio yet), are described in [CODEC_STAGES.md](CODEC_STAGES.md).
+
 A plug-in implements `Codec`, registers a factory in the catalog and is chosen with `codec = <name>`. Nothing of this has run with a real codec or on SYNWAVE hardware.
 
 ## Multiband FM audio processor

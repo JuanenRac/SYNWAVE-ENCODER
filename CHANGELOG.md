@@ -6,6 +6,8 @@ All notable changes to this project are documented here.
 
 ### Added
 
+- Input from an external DAB+ encoder (`include/synwave/external_encoder.hpp`, example in `docs/examples/external_encoder.conf`): a program of the user is run as a separate process, off by default, and the audio super frames it writes are found in the stream and checked. No encoder is included; no real one has been tried. Host tests in `tests/test_external_encoder.cpp`.
+- First stages of an AAC encoder of our own for DAB+ (`include/synwave/aac_stages.hpp`, state and patent notice in `docs/CODEC_STAGES.md`): access units that carry silence, the 960 coefficient transform and the quantiser. It cannot code audio yet: Huffman coding, psychoacoustics, SBR and parametric stereo are not written. Host tests in `tests/test_aac_stages.cpp`.
 - Host tests for the processor: flatness of the band split, the filters, the ceiling under tones, sweeps, noise and bursts at 50 and 75 us, the level left around 19 kHz, silence, a thousand preset changes, the minimal chain and the latency.
 - Host simulator of the processor (`tools/processor_sim.cpp`), on synthetic signals or raw files.
 - Meters of the processor (at most ten readings a second) and a way for a later multiplex power control to turn the output down.
