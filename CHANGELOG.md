@@ -6,6 +6,12 @@ All notable changes to this project are documented here.
 
 ### Added
 
+- Multiband FM audio processor (`include/synwave/fm_processor.hpp`, documented in `docs/PROCESSOR.md`): 48 kHz stereo in, 192 kHz stereo with pre-emphasis out, fixed latency (4.5 ms with the default settings). Low cut, phase rotator, slow level control with a silence gate, five bands with compressor and look-ahead limiter, pre-emphasis, limiter of the pre-emphasis boost, clipper with a 15 kHz filter and overshoot correction, and a final limiter: no sample leaves above the configured ceiling. Simulated on a computer only; nothing has run on SYNWAVE hardware or been judged by listening.
+- Minimal chain for a processor that runs short of time: the host reports its load, the chain changes with a crossfade, raises an alarm and returns after a configured stable time.
+- Sound presets (neutral, voice, music, talk with music) and station settings in text files (`docs/examples/presets`, `docs/examples/processor.conf`); a damaged preset or one of another format is refused, and a preset changes on air with a crossfade.
+- Meters of the processor (at most ten readings a second) and a way for a later multiplex power control to turn the output down.
+- Host simulator of the processor (`tools/processor_sim.cpp`), on synthetic signals or raw files.
+- Host tests for the processor: flatness of the band split, the filters, the ceiling under tones, sweeps, noise and bursts at 50 and 75 us, the level left around 19 kHz, silence, a thousand preset changes, the minimal chain and the latency.
 - Audio input interface (`include/synwave/audio_input.hpp`): interleaved little-endian PCM, mono or stereo, 16-bit, 24-bit or 32-bit float, converted to floats between -1 and +1, with checks for partial frames, channel counts and non-finite values.
 - FM pre-emphasis (`include/synwave/preemphasis.hpp`): 50 us or 75 us, or off, as a first-order filter with pre-warped corner frequencies; it refuses sample rates below 96 kHz.
 - Front-end configuration text (`include/synwave/encoder_config.hpp`, example in `docs/examples/encoder.conf`): input format and rate, allowed sample rates, the rate of the FM path, pre-emphasis (default 50 us) and which paths are on (FM on, DAB+ off by default).
