@@ -35,3 +35,5 @@ target_compile_definitions(test_codec PRIVATE SYNWAVE_ENCODER_EXAMPLE_CODEC="${C
 synwave_test(test_front_end_limits)
 synwave_test(test_dab_limits)
 synwave_test(test_dabplus_superframe)
+synwave_test(test_dab_pad)
+target_compile_definitions(test_dab_pad PRIVATE SYNWAVE_ENCODER_EXAMPLE_PAD="${CMAKE_CURRENT_SOURCE_DIR}/docs/examples/pad.conf")

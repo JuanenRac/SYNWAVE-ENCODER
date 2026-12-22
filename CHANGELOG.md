@@ -7,6 +7,7 @@ All notable changes to this project are documented here.
 ### Added
 
 - DAB+ audio super frame (`include/synwave/dabplus_superframe.hpp`, ETSI TS 102 563): header with its Fire code, access units with their CRC and the Reed-Solomon RS(120, 110) code with virtual interleaving, for 8 to 192 kbit/s, and a reader that checks a super frame without correcting it. It packs access units that a codec plug-in already produced; no audio codec is included and no audio is coded. Host tests in `tests/test_dabplus_superframe.cpp`.
+- Dynamic label and DL Plus in the programme associated data (`include/synwave/dab_pad.hpp`, ETSI EN 300 401 and TS 102 980, example in `docs/examples/pad.conf`): labels of up to 128 bytes in segments with CRC, up to four DL Plus tags, clear display, short and variable size X-PAD with its F-PAD, and the data stream element that carries it in a DAB+ access unit (TS 102 563). Host tests in `tests/test_dab_pad.cpp`. Not tried with a receiver.
 
 ## [0.0.2] - First release
 
