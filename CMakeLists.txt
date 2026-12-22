@@ -54,3 +54,7 @@ add_test(NAME processor_sim
 synwave_test(test_dabplus_superframe)
 synwave_test(test_dab_pad)
 target_compile_definitions(test_dab_pad PRIVATE SYNWAVE_ENCODER_EXAMPLE_PAD="${CMAKE_CURRENT_SOURCE_DIR}/docs/examples/pad.conf")
+synwave_test(test_aac_stages)
+synwave_test(test_external_encoder)
+target_compile_definitions(test_external_encoder PRIVATE
+  SYNWAVE_ENCODER_EXAMPLE_EXTERNAL="${CMAKE_CURRENT_SOURCE_DIR}/docs/examples/external_encoder.conf" SYNWAVE_CMAKE_COMMAND="${CMAKE_COMMAND}")
