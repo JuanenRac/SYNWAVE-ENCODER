@@ -4,6 +4,15 @@ All notable changes to this project are documented here.
 
 ## [Unreleased]
 
+### Added
+
+- Audio input interface (`include/synwave/audio_input.hpp`): interleaved little-endian PCM, mono or stereo, 16-bit, 24-bit or 32-bit float, converted to floats between -1 and +1, with checks for partial frames, channel counts and non-finite values.
+- FM pre-emphasis (`include/synwave/preemphasis.hpp`): 50 us or 75 us, or off, as a first-order filter with pre-warped corner frequencies; it refuses sample rates below 96 kHz.
+- Front-end configuration text (`include/synwave/encoder_config.hpp`, example in `docs/examples/encoder.conf`): input format and rate, allowed sample rates, the rate of the FM path, pre-emphasis (default 50 us) and which paths are on (FM on, DAB+ off by default).
+- DAB+ data model (`include/synwave/dab_model.hpp`, example in `docs/examples/ensemble.conf`): ensemble, services, audio components and dynamic label text, with validation of identifiers, labels and short labels, bit rates, protection profiles and the 864 capacity units of the ensemble, and a reader for a sectioned text. No DAB+ coding yet.
+- Host tests for all of the above, including the digital pre-emphasis response against the analogue one.
+- The multiplexing of the FM composite and the RDS data belongs to SYNWAVE-MUX; this repository prepares audio and service signalling only.
+
 ### Changed
 
 - The name and e-mail of the author are now in the file headers and in an author section of the README in the eight languages.
