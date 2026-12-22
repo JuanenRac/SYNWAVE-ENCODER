@@ -58,7 +58,7 @@ O SYNWAVE é um projeto de emissor e excitador digital FM (87-108 MHz) e DAB (17
   <img src="images/architecture.svg" alt="Arquitetura" width="100%">
 </p>
 
-Recebe as amostras do SYNWAVE-MEDIA e entrega as tramas ao SYNWAVE-MUX. O equipamento não inclui codec DAB+: o multiplex DAB chega já codificado (ETI ou EDI) e cada utilizador pode acrescentar um codificador DAB+. A primeira versão deve ter um processador de áudio multibanda completo para FM, ainda por escrever.
+Recebe as amostras do SYNWAVE-MEDIA e entrega as tramas ao SYNWAVE-MUX. O equipamento não inclui codec DAB+: o multiplex DAB chega já codificado (ETI ou EDI) e cada utilizador pode acrescentar um codificador DAB+. Está escrito, como biblioteca, um processador de áudio multibanda para FM, que só correu num computador.
 
 ### Âmbito do primeiro passo de laboratório
 
@@ -78,11 +78,31 @@ Apenas FM, uma portadora, sem amplificador de potência. O trabalho começa ao m
 
 Um módulo implementa `Codec`, regista uma fábrica no catálogo e escolhe-se com `codec = <nome>`. Nada disto correu com um codec real nem em hardware SYNWAVE.
 
+### Processador de áudio multibanda para FM
+
+O `include/synwave/fm_processor.hpp` transforma áudio estéreo limpo a 48 kHz em áudio processado a 192 kHz com pré-ênfase, pronto para o gerador estéreo do SYNWAVE-MUX: corte de graves, rotador de fase, controlo lento de nível com porta de silêncio, cinco bandas com compressor e limitador antecipativo, pré-ênfase, ceifador com correção de sobre-impulsos e um limitador final que não deixa passar nenhuma amostra acima do teto configurado. O atraso é fixo (4,5 ms com as definições por omissão). O DAB+ não passa por ele. Só correu num computador, ainda nada o chama no equipamento e ninguém avaliou o seu som de ouvido; veja `docs/PROCESSOR.md`.
+
+### Supertrama de áudio DAB+
+
+O `include/synwave/dabplus_superframe.hpp` empacota as unidades de acesso de 120 ms de áudio na supertrama da ETSI TS 102 563: o cabeçalho (parâmetros de áudio, posições das unidades de acesso e código Fire), cada unidade de acesso com o seu CRC e os bytes de verificação Reed-Solomon RS(120, 110) com entrelaçamento virtual, 120 bytes por cada 8 kbit/s do subcanal. As unidades de acesso têm de somar `au_payload_bytes()`, pelo que um módulo de codec tem de as dimensionar para isso. O `read_super_frame` verifica e desempacota, sem corrigir erros. O construtor usa as unidades de acesso tal como estão, por isso os dados associados ao programa já têm de vir nelas. Não foi experimentado com um codec nem um recetor reais.
+
+### Dados associados ao programa: etiqueta dinâmica e DL Plus
+
+O `include/synwave/dab_pad.hpp` envia um texto com o áudio: a etiqueta dinâmica da ETSI EN 300 401 (secção 7.4) e o comando de marcas DL Plus da ETSI TS 102 980.
+
+- `Inserter::set_message` recebe uma etiqueta até 128 bytes (UTF-8, ou os caracteres que o EBU Latin partilha com o ASCII) e até quatro marcas DL Plus; `next_pad_field` devolve os bytes X-PAD e F-PAD da trama de áudio ou unidade de acesso seguinte e repete a etiqueta até mudar. `clear_display` pede aos recetores que a retirem.
+- A etiqueta segue em segmentos de 16 bytes, cada um com o seu CRC, e por inteiro antes do seu comando DL Plus; os bits de alternância e de ligação acompanham as mudanças. X-PAD curto e X-PAD de tamanho variável, um subcampo de dados por campo.
+- `data_stream_element` envolve um campo PAD como primeiro elemento de uma unidade de acesso DAB+ (ETSI TS 102 563, secção 5.4). O módulo de codec tem de lhe deixar espaço, e o PAD de uma unidade de acesso pertence ao áudio da seguinte.
+- As definições e a etiqueta vêm de um texto, veja `docs/examples/pad.conf`.
+
+Por fazer: mais de um subcampo de dados por campo, apresentação de imagens (MOT), a conversão de outros caracteres para EBU Latin e a sinalização da aplicação no FIC, que cabe ao multiplexador. Não foi experimentado com um recetor nem com um analisador externo.
+
 ## 🔧 O que existe hoje
 
 - Entrada de áudio: PCM entrelaçado (16 bits, 24 bits, vírgula flutuante de 32 bits; mono ou estéreo) convertido em valores de vírgula flutuante, com as taxas de amostragem permitidas lidas de um texto de configuração.
 - Caminho FM: pré-ênfase de 50 us (por omissão) ou 75 us, ou nenhuma, a funcionar a 96 kHz ou mais; o áudio com outra taxa tem de ser reamostrado antes.
-- DAB+: um modelo de dados de multiplex, serviços, componentes e texto de etiqueta dinâmica, com validação e leitor de texto. Sem codificação DAB+.
+- DAB+: um modelo de dados de multiplex, serviços, componentes e texto de etiqueta dinâmica, com validação e leitor de texto, o empacotamento de unidades de acesso já codificadas em supertramas de áudio e a etiqueta dinâmica com marcas DL Plus como dados associados ao programa. Sem codificação de áudio DAB+.
+- Um processador de áudio multibanda para FM (entrada a 48 kHz, saída a 192 kHz), como biblioteca experimentada com sinais sintéticos.
 - Um registo de codecs em C++ que informa que ainda não há nenhum, e a interface de codec encaixável descrita acima. Não existe nenhum codec de áudio real.
 
 Todas as definições vêm de textos de configuração, veja `docs/examples/`. Tudo corre num computador anfitrião com dados sintéticos; ainda nada correu em hardware SYNWAVE.

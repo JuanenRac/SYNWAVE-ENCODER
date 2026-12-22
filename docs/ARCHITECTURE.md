@@ -2,7 +2,7 @@
 
 The encoding engines of SYNWAVE, developed by the project.
 
-It takes samples from SYNWAVE-MEDIA and hands frames to SYNWAVE-MUX. The equipment includes no DAB+ codec: a DAB multiplex arrives already coded (ETI or EDI) and each user can add a DAB+ encoder. The first version is to have a full multiband audio processor for FM, not written yet.
+It takes samples from SYNWAVE-MEDIA and hands frames to SYNWAVE-MUX. The equipment includes no DAB+ codec: a DAB multiplex arrives already coded (ETI or EDI) and each user can add a DAB+ encoder. A multiband audio processor for FM is written as a library and has only run on a computer.
 
 Flow: SYNWAVE-MEDIA (samples) -> SYNWAVE-ENCODER (codec registry) -> SYNWAVE-MUX (frames).
 
@@ -24,6 +24,10 @@ FM only, one carrier, no power amplifier. The work starts on the FM path (stereo
 
 A plug-in implements `Codec`, registers a factory in the catalog and is chosen with `codec = <name>`. Nothing of this has run with a real codec or on SYNWAVE hardware.
 
+## Multiband FM audio processor
+
+`include/synwave/fm_processor.hpp` turns clean stereo audio at 48 kHz into processed audio at 192 kHz with pre-emphasis, ready for the stereo generator of SYNWAVE-MUX: low cut, phase rotator, slow level control with a silence gate, five bands with compressor and look-ahead limiter, pre-emphasis, clipper with overshoot correction and a final limiter that lets no sample above the configured ceiling. The delay is fixed (4.5 ms with the default settings). DAB+ does not go through it. It has run on a computer only, nothing calls it yet on the equipment and nobody has judged its sound by listening; see `docs/PROCESSOR.md`.
+
 ## DAB+ audio super frame
 
 `include/synwave/dabplus_superframe.hpp` packs the access units of 120 ms of audio into the super frame of ETSI TS 102 563: the header (audio parameters, access unit positions and Fire code), each access unit with its CRC and the Reed-Solomon RS(120, 110) check bytes with virtual interleaving, 120 bytes for every 8 kbit/s of the sub-channel. The access units must add up to `au_payload_bytes()`, so a codec plug-in has to size them to it. `read_super_frame` checks and unpacks, and does not correct errors. The builder takes access units as they are, so programme associated data has to be in them already. It has not been tried with a real codec or receiver.
@@ -44,6 +48,7 @@ Not done: more than one data sub-field per field, slideshow (MOT), the conversio
 - Audio input: interleaved PCM (16-bit, 24-bit, 32-bit float; mono or stereo) converted to floats, with the allowed sample rates taken from a configuration text.
 - FM path: pre-emphasis of 50 us (default) or 75 us, or none, working at 96 kHz or more; audio at another rate has to be resampled first.
 - DAB+: a data model of ensemble, services, components and dynamic label text, with validation and a text reader, the packing of already coded access units into audio super frames, and the dynamic label with DL Plus tags as programme associated data. No DAB+ audio coding.
+- A multiband FM audio processor (48 kHz in, 192 kHz out), as a library tried on synthetic signals.
 - A codec registry in C++ that reports that no codec is available yet, and the pluggable codec interface described above. There is no real audio codec.
 
 All settings come from configuration texts, see `docs/examples/`. Everything runs on a host with synthetic data; nothing has run on SYNWAVE hardware.
