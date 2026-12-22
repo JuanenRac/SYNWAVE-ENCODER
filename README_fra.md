@@ -60,16 +60,25 @@ SYNWAVE est un projet d'émetteur-excitateur numérique FM (87-108 MHz) et DAB (
 
 Il reçoit des échantillons de SYNWAVE-MEDIA et remet des trames à SYNWAVE-MUX. Le premier codec et la question des brevets restent ouverts.
 
+### Périmètre de la première étape de laboratoire
+
+FM seulement, une porteuse, pas d'amplificateur de puissance. Le travail commence en même temps par le chemin FM (audio stéréo préparé pour le composite) et par un modèle de données DAB+. SYNWAVE-MUX fabrique le composite FM et les données RDS ; ce dépôt ne fait que coder et préparer l'audio et la signalisation des services.
+
 ## 🔧 Ce qui existe aujourd'hui
 
-Un registre de codecs en C++ qui indique qu'aucun codec n'est encore disponible, avec des tests. Il n'y a pas d'encodeur.
+- Entrée audio : PCM entrelacé (16 bits, 24 bits, flottant 32 bits ; mono ou stéréo) converti en flottants, les fréquences d'échantillonnage admises venant d'un texte de configuration.
+- Chemin FM : préaccentuation de 50 us (par défaut) ou 75 us, ou aucune, à 96 kHz ou plus ; un audio à une autre fréquence doit d'abord être rééchantillonné.
+- DAB+ : un modèle de données d'ensemble, de services, de composants et de texte d'étiquette dynamique, avec validation et lecteur de texte. Pas de codage DAB+.
+- Un registre de codecs en C++ qui indique qu'aucun codec n'est encore disponible. Il n'y a pas d'encodeur.
+
+Tous les réglages viennent de textes de configuration, voir `docs/examples/`. Tout tourne sur une machine hôte avec des données synthétiques ; rien n'a encore tourné sur du matériel SYNWAVE.
 
 ## 📊 État du projet
 
 | Élément | État |
 |---|---|
 | Ossature, tests et CI | 🟡 |
-| Fonctions | 💡 |
+| Fonctions | 🟡 |
 | Validation sur matériel réel | 🔴 |
 
 🟡 commencé, 💡 prévu, 🔴 non fait.
