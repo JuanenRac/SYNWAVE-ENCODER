@@ -64,12 +64,26 @@ Il reçoit des échantillons de SYNWAVE-MEDIA et remet des trames à SYNWAVE-MUX
 
 FM seulement, une porteuse, pas d'amplificateur de puissance. Le travail commence en même temps par le chemin FM (audio stéréo préparé pour le composite) et par un modèle de données DAB+. SYNWAVE-MUX fabrique le composite FM et les données RDS ; ce dépôt ne fait que coder et préparer l'audio et la signalisation des services.
 
+### Interface de codec enfichable
+
+`include/synwave/codec.hpp` définit comment un codec audio se branche. SYNWAVE ne fournit, ne lie ni ne distribue aucun codec audio réel : l'audio DAB+ exige du HE-AAC, et tout encodeur ouvert pour lui a des conditions de licence ou de brevet incompatibles avec la GPL de ce projet. L'interface permet d'écrire et de tester sans lui l'assemblage des trames DAB+ (SYNWAVE-MUX construit le FIC, le MSC et l'ensemble) et laisse l'utilisateur brancher le codec de son choix, fourni à part et jamais ajouté à ce dépôt.
+
+- `CodecConfig` : fréquence d'échantillonnage PCM, canaux (1 ou 2), débit cible (de 8 à 384 kbps) et échantillons par canal dans une trame (960 est la longueur de trame DAB+). `validate()` vérifie les plages.
+- `PcmFrame` : une trame de flottants entrelacés entre -1 et +1, exactement `frame_samples * channels` valeurs.
+- `AccessUnit` : les octets produits par un codec pour une trame.
+- `Codec` (abstrait) : `name()`, `test_only()`, `state()`, `configure()`, `encode()`, `flush()`, `reset()`. Les méthodes qui peuvent échouer renvoient une chaîne vide en cas de succès et le problème sinon. L'état est `Unconfigured`, `Ready` ou `Failed` ; un encodage raté laisse le codec en `Failed` sans rien ajouter, et seul `reset()` le remet en état.
+- `NullTestCodec` (`null-test`) : ne compresse pas. Chaque unité d'accès est la trame en PCM 16 bits petit-boutiste. Il n'existe que pour les tests sur machine hôte, déclare `test_only()` et le catalogue le refuse sauf si `allow_test_codecs` est activé. Ne jamais l'utiliser pour émettre.
+- `CodecCatalog` : crée un codec configuré par son nom à partir des fabriques qui y sont enregistrées. Le nom `none` (par défaut) ne crée rien.
+- `parse_codec_selection()` : lit le nom du codec, `allow_test_codecs` et les valeurs de `CodecConfig` dans un texte de configuration ; voir `docs/examples/codec.conf`. Toutes les valeurs sont dans le fichier, aucune dans le code.
+
+Un greffon implémente `Codec`, enregistre une fabrique dans le catalogue et se choisit avec `codec = <nom>`. Rien de tout cela n'a tourné avec un codec réel ni sur du matériel SYNWAVE.
+
 ## 🔧 Ce qui existe aujourd'hui
 
 - Entrée audio : PCM entrelacé (16 bits, 24 bits, flottant 32 bits ; mono ou stéréo) converti en flottants, les fréquences d'échantillonnage admises venant d'un texte de configuration.
 - Chemin FM : préaccentuation de 50 us (par défaut) ou 75 us, ou aucune, à 96 kHz ou plus ; un audio à une autre fréquence doit d'abord être rééchantillonné.
 - DAB+ : un modèle de données d'ensemble, de services, de composants et de texte d'étiquette dynamique, avec validation et lecteur de texte. Pas de codage DAB+.
-- Un registre de codecs en C++ qui indique qu'aucun codec n'est encore disponible. Il n'y a pas d'encodeur.
+- Un registre de codecs en C++ qui indique qu'aucun codec n'est encore disponible, et l'interface de codec enfichable décrite plus haut. Il n'y a pas de codec audio réel.
 
 Tous les réglages viennent de textes de configuration, voir `docs/examples/`. Tout tourne sur une machine hôte avec des données synthétiques ; rien n'a encore tourné sur du matériel SYNWAVE.
 

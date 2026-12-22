@@ -10,15 +10,6 @@ Flow: SYNWAVE-MEDIA (samples) -> SYNWAVE-ENCODER (codec registry) -> SYNWAVE-MUX
 
 FM only, one carrier, no power amplifier. The work starts on the FM path (stereo audio prepared for the composite) and on a DAB+ data model at the same time. SYNWAVE-MUX makes the FM composite and the RDS data; this repository only codes and prepares audio and service signalling.
 
-## Today
-
-- Audio input: interleaved PCM (16-bit, 24-bit, 32-bit float; mono or stereo) converted to floats, with the allowed sample rates taken from a configuration text.
-- FM path: pre-emphasis of 50 us (default) or 75 us, or none, working at 96 kHz or more; audio at another rate has to be resampled first.
-- DAB+: a data model of ensemble, services, components and dynamic label text, with validation and a text reader. No DAB+ coding.
-- A codec registry in C++ that reports that no codec is available yet, and the pluggable codec interface described below. There is no real audio codec.
-
-All settings come from configuration texts, see `docs/examples/`. Everything runs on a host with synthetic data; nothing has run on SYNWAVE hardware.
-
 ## Pluggable codec interface
 
 `include/synwave/codec.hpp` defines how an audio codec is attached. SYNWAVE does not ship, link or distribute any real audio codec: DAB+ audio needs HE-AAC, and every open encoder for it carries licence or patent conditions that are not compatible with the GPL of this project. The interface lets the DAB+ frame assembly (SYNWAVE-MUX builds the FIC, the MSC and the ensemble) be written and tested without one, and lets a user plug in a codec of their own choice, supplied separately and never added to this repository.
@@ -32,5 +23,14 @@ All settings come from configuration texts, see `docs/examples/`. Everything run
 - `parse_codec_selection()`: reads the codec name, `allow_test_codecs` and the `CodecConfig` values from a configuration text; see `docs/examples/codec.conf`. All values are in the file, none in the code.
 
 A plug-in implements `Codec`, registers a factory in the catalog and is chosen with `codec = <name>`. Nothing of this has run with a real codec or on SYNWAVE hardware.
+
+## Today
+
+- Audio input: interleaved PCM (16-bit, 24-bit, 32-bit float; mono or stereo) converted to floats, with the allowed sample rates taken from a configuration text.
+- FM path: pre-emphasis of 50 us (default) or 75 us, or none, working at 96 kHz or more; audio at another rate has to be resampled first.
+- DAB+: a data model of ensemble, services, components and dynamic label text, with validation and a text reader. No DAB+ coding.
+- A codec registry in C++ that reports that no codec is available yet, and the pluggable codec interface described above. There is no real audio codec.
+
+All settings come from configuration texts, see `docs/examples/`. Everything runs on a host with synthetic data; nothing has run on SYNWAVE hardware.
 
 ![Architecture](../images/architecture.svg)

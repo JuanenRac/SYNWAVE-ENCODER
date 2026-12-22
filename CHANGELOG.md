@@ -17,6 +17,7 @@ All notable changes to this project are documented here.
 
 ### Changed
 
+- README (eight languages) and architecture page regenerated from the shared sources: new sections on the codec interface, the EDI input and the host twin.
 - README in eight languages: what the repository holds today (audio input with pre-emphasis and the DAB+ data model) and its features marked as started.
 - The name and e-mail of the author are now in the file headers and in an author section of the README in the eight languages.
 - README (eight languages): SYNWAVE-UPDATER added to the related repositories.
