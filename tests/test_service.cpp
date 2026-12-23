@@ -1,0 +1,122 @@
+// =============================================================================
+// SYNWAVE - tests/test_service.cpp
+// Copyright (C) 2026 JuanenRac (Electro Hobby 3D) <electrohobby3d@gmail.com>
+// GPL-3.0-or-later - see LICENSE
+// =============================================================================
+// The service on a simulated clock: files in a temporary directory and the loopback address only.
+#include <chrono>
+#include <filesystem>
+#include <fstream>
+#include <iterator>
+#include <string>
+#include <thread>
+#include <vector>
+
+#include "synwave/service.hpp"
+
+#include "check.hpp"
+
+using namespace synwave::encoder;
+using service::Bytes;
+
+namespace {
+
+void save(const std::filesystem::path& file, const std::string& text) {
+    std::ofstream out(file, std::ios::binary);
+    out << text;
+}
+
+std::string load(const std::filesystem::path& file) {
+    std::ifstream in(file, std::ios::binary);
+    return std::string(std::istreambuf_iterator<char>(in), std::istreambuf_iterator<char>());
+}
+
+int test_settings() {
+    service::Config c;
+    CHECK(service::parse_config("source = silence\n", c).empty());
+    for (const char* bad : {"source = off", "source = external", "bitrate_kbps = 7", "fm_output_file = x", "edi_connect = name:1",
+                            "nothing = 1", "subchannel_id = 64"}) {
+        CHECK(!service::parse_config(bad, c).empty());
+    }
+    return 0;
+}
+
+int test_dab(const std::filesystem::path& dir) {
+    save(dir / "pad.conf", "subfield_bytes = 16\ntext = Hello\n");
+    std::filesystem::create_directories(dir / "slides");
+    save(dir / "slides" / "a.png", std::string("\x89PNG\r\n\x1a\n", 8) + std::string(600, 'x'));
+    save(dir / "slides" / "b.jpg", "not a picture");
+    service::Config c;
+    CHECK(service::parse_config("bitrate_kbps = 64\npad_file = pad.conf\nslides_dir = slides\nstate_file = state\n"
+                                "superframe_file = out.dabp\nstatus_file = status.json\n",
+                                c)
+              .empty());
+    service::Service s;
+    CHECK(s.open(c, dir.string()).empty());
+    for (int i = 0; i < 100; ++i) {  // twenty super frames
+        s.tick(i * 24);
+    }
+    CHECK(s.write_status());
+    const std::string out = load(dir / "out.dabp");
+    CHECK(out.size() == 100 * 192);
+    for (std::size_t at = 0; at < out.size(); at += 960) {
+        dabplus::SuperFrame frame;
+        CHECK(dabplus::read_super_frame(Bytes(out.begin() + static_cast<std::ptrdiff_t>(at),
+                                              out.begin() + static_cast<std::ptrdiff_t>(at + 960)),
+                                        64, frame)
+                  .empty());
+        CHECK(frame.aus.size() == 6);
+        CHECK(frame.aus[0].bytes[0] == 0x80);  // a data_stream_element carries the PAD
+    }
+    const std::string status = load(dir / "status.json");
+    CHECK(status.find("\"frames_sent\":100") != std::string::npos && status.find("\"pad_inserted\":true") != std::string::npos);
+    CHECK(status.find("\"slides_refused\":0") == std::string::npos);  // b.jpg is not a picture
+    CHECK(std::stoi(load(dir / "state")) == 2);                       // one picture, one transport id
+    return 0;
+}
+
+int test_network_and_fm(const std::filesystem::path& dir) {
+    std::string pcm;
+    for (int i = 0; i < 4800; ++i) {
+        const auto v = static_cast<std::int16_t>(i % 48 < 24 ? 8000 : -8000);
+        for (int channel = 0; channel < 2; ++channel) {
+            pcm.push_back(static_cast<char>(v & 0xFF));
+            pcm.push_back(static_cast<char>((v >> 8) & 0xFF));
+        }
+    }
+    save(dir / "programme.raw", pcm);
+    service::Config c;
+    CHECK(service::parse_config("edi_connect = 127.0.0.1:39491\nsubchannel_id = 5\nfm_input = file:programme.raw\n"
+                                "fm_output_file = processed.f32\n",
+                                c)
+              .empty());
+    contribution::TcpListener multiplexer;
+    CHECK(multiplexer.open({"127.0.0.1", 39491}));
+    service::Service s;
+    CHECK(s.open(c, dir.string()).empty());
+    Bytes received;
+    for (int i = 0; i < 20; ++i) {
+        s.tick(i * 24);
+        std::this_thread::sleep_for(std::chrono::milliseconds(5));
+        multiplexer.poll(received, 1U << 20);
+    }
+    CHECK(s.status().find("\"connected\":true") != std::string::npos);
+    CHECK(received.size() >= 10 * 192 && received[0] == 'A' && received[1] == 'F');
+    const Bytes first = contribution::af_packet(0, 5, Bytes(192, 0));
+    CHECK(first.size() > 192 + 12);
+    CHECK(load(dir / "processed.f32").size() == 20U * service::kFmFramesPerTick * 4 * 2 * sizeof(float));
+    return 0;
+}
+
+}  // namespace
+
+int main() {
+    const std::filesystem::path dir = std::filesystem::temp_directory_path() / "synwave_encoder_service_test";
+    std::filesystem::remove_all(dir);
+    std::filesystem::create_directories(dir);
+    int result = test_settings();
+    result = result != 0 ? result : test_dab(dir);
+    result = result != 0 ? result : test_network_and_fm(dir);
+    std::filesystem::remove_all(dir);
+    return result;
+}

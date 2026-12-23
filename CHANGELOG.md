@@ -6,6 +6,10 @@ All notable changes to this project are documented here.
 
 ### Added
 
+- Encoder service `synwave-encoderd` (`tools/synwave_encoderd.cpp`, `include/synwave/service.hpp`, guide in `docs/RUNNING.md`): settings file, one frame every 24 ms, DAB+ super frames with silent audio or from an external encoder, to a file and to the multiplexer, the FM processor path from a file or TCP to a file, a state file and clean stop. Simulation only; there is no audio codec and nothing is transmitted.
+- MOT slideshow in the X-PAD (`include/synwave/mot.hpp`, ETSI EN 301 234, EN 300 401 and TS 101 499), sharing the programme associated data with the dynamic label; transport identifiers are remembered across restarts. Not tried with a receiver.
+- EDI over TCP to the multiplexer (`include/synwave/contribution.hpp`) with a connection that never blocks and is retried.
+- Host tests for the slideshow, read back as a receiver would, and for the service.
 - Input from an external DAB+ encoder (`include/synwave/external_encoder.hpp`, example in `docs/examples/external_encoder.conf`): a program of the user is run as a separate process, off by default, and the audio super frames it writes are found in the stream and checked. No encoder is included; no real one has been tried. Host tests in `tests/test_external_encoder.cpp`.
 - First stages of an AAC encoder of our own for DAB+ (`include/synwave/aac_stages.hpp`, state and patent notice in `docs/CODEC_STAGES.md`): access units that carry silence, the 960 coefficient transform and the quantiser. It cannot code audio yet: Huffman coding, psychoacoustics, SBR and parametric stereo are not written. Host tests in `tests/test_aac_stages.cpp`.
 - Host tests for the processor: flatness of the band split, the filters, the ceiling under tones, sweeps, noise and bursts at 50 and 75 us, the level left around 19 kHz, silence, a thousand preset changes, the minimal chain and the latency.

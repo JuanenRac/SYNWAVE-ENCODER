@@ -272,6 +272,9 @@ class Inserter {
         replace({});
     }
 
+    // True between two repetitions: nothing is being sent, or the next field starts the label again.
+    bool at_cycle_start() const { return group_ == 0 && offset_ == 0; }
+
     // The next PAD field: the X-PAD bytes in the order of transmission followed by the two F-PAD bytes. Empty when there is
     // nothing to send.
     std::vector<std::uint8_t> next_pad_field() {
