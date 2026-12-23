@@ -95,7 +95,7 @@ Un plug-in implementa `Codec`, registra una fabbrica nel catalogo e si sceglie c
 - `data_stream_element` racchiude un campo PAD come primo elemento di un'unità di accesso DAB+ (ETSI TS 102 563, punto 5.4). Il plug-in codec deve lasciargli spazio, e il PAD di un'unità di accesso appartiene all'audio della successiva.
 - Impostazioni ed etichetta vengono da un testo, vedi `docs/examples/pad.conf`.
 
-Non fatto: più di un sottocampo dati per campo, presentazione di immagini (MOT), la conversione di altri caratteri in EBU Latin e la segnalazione dell'applicazione nel FIC, che spetta al multiplexer. Non provato con un ricevitore né con un analizzatore esterno.
+Non fatto: più di un sottocampo dati per campo, la conversione di altri caratteri in EBU Latin e la segnalazione dell'applicazione nel FIC, che spetta al multiplexer. Non provato con un ricevitore né con un analizzatore esterno.
 
 ## 🔧 Cosa c'è oggi
 
@@ -104,6 +104,7 @@ Non fatto: più di un sottocampo dati per campo, presentazione di immagini (MOT)
 - DAB+: un modello di dati di ensemble, servizi, componenti e testo dell'etichetta dinamica, con validazione e lettore di testo, l'impacchettamento di unità di accesso già codificate in supertrame audio e l'etichetta dinamica con tag DL Plus come dati associati al programma. Nessuna codifica audio DAB+.
 - Un processore audio multibanda per la FM (ingresso a 48 kHz, uscita a 192 kHz), come libreria provata con segnali sintetici.
 - Un registro dei codec in C++ che segnala che non ce n'è ancora nessuno, e l'interfaccia codec collegabile descritta sopra. Non esiste alcun codec audio reale.
+- Un servizio esegue entrambi i percorsi: supertrame DAB+ con audio muto o da un codificatore esterno scelto dall'utente, con etichetta dinamica e slideshow, su file o come EDI su TCP. Esistono i primi stadi di un codificatore AAC proprio, che non codifica ancora audio.
 
 Tutte le impostazioni vengono da testi di configurazione, vedi `docs/examples/`. Tutto gira su un host con dati sintetici; nulla è ancora stato eseguito su hardware SYNWAVE.
 

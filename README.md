@@ -95,7 +95,7 @@ A plug-in implements `Codec`, registers a factory in the catalog and is chosen w
 - `data_stream_element` wraps a PAD field as the first element of a DAB+ access unit (ETSI TS 102 563, clause 5.4). The codec plug-in has to leave room for it, and the PAD of an access unit belongs to the audio of the next one.
 - Settings and label come from a text, see `docs/examples/pad.conf`.
 
-Not done: more than one data sub-field per field, slideshow (MOT), the conversion of other characters to EBU Latin, and the signalling of the application in the FIC, which belongs to the multiplexer. It has not been tried with a receiver or an external analyser.
+Not done: more than one data sub-field per field, the conversion of other characters to EBU Latin, and the signalling of the application in the FIC, which belongs to the multiplexer. It has not been tried with a receiver or an external analyser.
 
 ## 🔧 What is here today
 
@@ -104,6 +104,7 @@ Not done: more than one data sub-field per field, slideshow (MOT), the conversio
 - DAB+: a data model of ensemble, services, components and dynamic label text, with validation and a text reader, the packing of already coded access units into audio super frames, and the dynamic label with DL Plus tags as programme associated data. No DAB+ audio coding.
 - A multiband FM audio processor (48 kHz in, 192 kHz out), as a library tried on synthetic signals.
 - A codec registry in C++ that reports that no codec is available yet, and the pluggable codec interface described above. There is no real audio codec.
+- A service runs both paths: DAB+ super frames with silent audio or from an external encoder chosen by the user, with dynamic label and slideshow, to a file or as EDI over TCP. The first stages of an AAC encoder of its own exist and cannot code audio yet.
 
 All settings come from configuration texts, see `docs/examples/`. Everything runs on a host with synthetic data; nothing has run on SYNWAVE hardware.
 

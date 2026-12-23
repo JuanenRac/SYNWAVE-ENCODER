@@ -95,7 +95,7 @@ O `include/synwave/dab_pad.hpp` envia um texto com o áudio: a etiqueta dinâmic
 - `data_stream_element` envolve um campo PAD como primeiro elemento de uma unidade de acesso DAB+ (ETSI TS 102 563, secção 5.4). O módulo de codec tem de lhe deixar espaço, e o PAD de uma unidade de acesso pertence ao áudio da seguinte.
 - As definições e a etiqueta vêm de um texto, veja `docs/examples/pad.conf`.
 
-Por fazer: mais de um subcampo de dados por campo, apresentação de imagens (MOT), a conversão de outros caracteres para EBU Latin e a sinalização da aplicação no FIC, que cabe ao multiplexador. Não foi experimentado com um recetor nem com um analisador externo.
+Por fazer: mais de um subcampo de dados por campo, a conversão de outros caracteres para EBU Latin e a sinalização da aplicação no FIC, que cabe ao multiplexador. Não foi experimentado com um recetor nem com um analisador externo.
 
 ## 🔧 O que existe hoje
 
@@ -104,6 +104,7 @@ Por fazer: mais de um subcampo de dados por campo, apresentação de imagens (MO
 - DAB+: um modelo de dados de multiplex, serviços, componentes e texto de etiqueta dinâmica, com validação e leitor de texto, o empacotamento de unidades de acesso já codificadas em supertramas de áudio e a etiqueta dinâmica com marcas DL Plus como dados associados ao programa. Sem codificação de áudio DAB+.
 - Um processador de áudio multibanda para FM (entrada a 48 kHz, saída a 192 kHz), como biblioteca experimentada com sinais sintéticos.
 - Um registo de codecs em C++ que informa que ainda não há nenhum, e a interface de codec encaixável descrita acima. Não existe nenhum codec de áudio real.
+- Um serviço executa os dois caminhos: supertramas DAB+ com áudio em silêncio ou de um codificador externo escolhido pelo utilizador, com etiqueta dinâmica e diapositivos, para um ficheiro ou como EDI por TCP. Existem as primeiras etapas de um codificador AAC próprio, que ainda não codifica áudio.
 
 Todas as definições vêm de textos de configuração, veja `docs/examples/`. Tudo corre num computador anfitrião com dados sintéticos; ainda nada correu em hardware SYNWAVE.
 

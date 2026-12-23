@@ -23,6 +23,7 @@ All notable changes to this project are documented here.
 
 ### Changed
 
+- README (eight languages) brought up to date from the shared sources: what is here today and the features row of the status table now say what is in the repository.
 - README (eight languages) and architecture page brought up to date from the shared sources: the multiband FM processor, the DAB+ audio super frame and the dynamic label with DL Plus.
 
 ## [0.0.2] - First release
