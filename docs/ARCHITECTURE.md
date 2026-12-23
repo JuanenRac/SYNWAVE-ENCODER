@@ -55,4 +55,8 @@ Not done: more than one data sub-field per field, slideshow (MOT), the conversio
 
 All settings come from configuration texts, see `docs/examples/`. Everything runs on a host with synthetic data; nothing has run on SYNWAVE hardware.
 
+## Service
+
+`synwave-encoderd` (`include/synwave/service.hpp`) runs the DAB+ path (super frames with PAD, to a file or as EDI over TCP to the multiplexer) and the FM processor path continuously. See `docs/RUNNING.md`.
+
 ![Architecture](../images/architecture.svg)

@@ -58,3 +58,19 @@ synwave_test(test_aac_stages)
 synwave_test(test_external_encoder)
 target_compile_definitions(test_external_encoder PRIVATE
   SYNWAVE_ENCODER_EXAMPLE_EXTERNAL="${CMAKE_CURRENT_SOURCE_DIR}/docs/examples/external_encoder.conf" SYNWAVE_CMAKE_COMMAND="${CMAKE_COMMAND}")
+
+# The service (tools/synwave_encoderd.cpp) and its tests. The processor runs in it, so it is optimised too.
+add_executable(synwave-encoderd tools/synwave_encoderd.cpp)
+target_include_directories(synwave-encoderd PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}/include")
+synwave_test(test_mot)
+synwave_test(test_service)
+add_test(NAME encoderd_example
+         COMMAND synwave-encoderd --config "${CMAKE_CURRENT_SOURCE_DIR}/docs/examples/encoderd.conf" --check)
+if(NOT MSVC)
+  target_compile_options(synwave-encoderd PRIVATE -O2)
+  target_compile_options(test_service PRIVATE -O2)
+endif()
+if(WIN32)
+  target_link_libraries(synwave-encoderd PRIVATE ws2_32)
+  target_link_libraries(test_service PRIVATE ws2_32)
+endif()
