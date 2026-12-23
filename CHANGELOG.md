@@ -4,6 +4,8 @@ All notable changes to this project are documented here.
 
 ## [Unreleased]
 
+## [0.0.3] - Encoder service, audio processor and slideshow
+
 ### Added
 
 - Encoder service `synwave-encoderd` (`tools/synwave_encoderd.cpp`, `include/synwave/service.hpp`, guide in `docs/RUNNING.md`): settings file, one frame every 24 ms, DAB+ super frames with silent audio or from an external encoder, to a file and to the multiplexer, the FM processor path from a file or TCP to a file, a state file and clean stop. Simulation only; there is no audio codec and nothing is transmitted.
