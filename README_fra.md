@@ -95,7 +95,7 @@ Un greffon implémente `Codec`, enregistre une fabrique dans le catalogue et se 
 - `data_stream_element` enveloppe un champ PAD comme premier élément d'une unité d'accès DAB+ (ETSI TS 102 563, article 5.4). Le greffon de codec doit lui laisser de la place, et le PAD d'une unité d'accès appartient à l'audio de la suivante.
 - Les réglages et l'étiquette viennent d'un texte, voir `docs/examples/pad.conf`.
 
-Non fait : plus d'un sous-champ de données par champ, diaporama (MOT), la conversion d'autres caractères vers EBU Latin et la signalisation de l'application dans le FIC, qui revient au multiplexeur. Pas essayé avec un récepteur ni un analyseur externe.
+Non fait : plus d'un sous-champ de données par champ, la conversion d'autres caractères vers EBU Latin et la signalisation de l'application dans le FIC, qui revient au multiplexeur. Pas essayé avec un récepteur ni un analyseur externe.
 
 ## 🔧 Ce qui existe aujourd'hui
 
@@ -104,6 +104,7 @@ Non fait : plus d'un sous-champ de données par champ, diaporama (MOT), la conve
 - DAB+ : un modèle de données d'ensemble, de services, de composants et de texte d'étiquette dynamique, avec validation et lecteur de texte, la mise en supertrames audio d'unités d'accès déjà codées, et l'étiquette dynamique avec balises DL Plus en données associées au programme. Pas de codage audio DAB+.
 - Un processeur audio multibande pour la FM (entrée 48 kHz, sortie 192 kHz), sous forme de bibliothèque essayée sur des signaux synthétiques.
 - Un registre de codecs en C++ qui indique qu'aucun codec n'est encore disponible, et l'interface de codec enfichable décrite plus haut. Il n'y a pas de codec audio réel.
+- Un service fait fonctionner les deux voies : des supertrames DAB+ avec un son muet ou issu d'un encodeur externe choisi par l'utilisateur, avec étiquette dynamique et diaporama, vers un fichier ou en EDI sur TCP. Les premiers étages d'un encodeur AAC maison existent et ne codent pas encore de son.
 
 Tous les réglages viennent de textes de configuration, voir `docs/examples/`. Tout tourne sur une machine hôte avec des données synthétiques ; rien n'a encore tourné sur du matériel SYNWAVE.
 

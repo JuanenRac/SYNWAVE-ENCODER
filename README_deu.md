@@ -95,7 +95,7 @@ Ein Plug-in implementiert `Codec`, registriert eine Fabrik im Katalog und wird m
 - `data_stream_element` verpackt ein PAD-Feld als erstes Element einer DAB+-Access-Unit (ETSI TS 102 563, Abschnitt 5.4). Das Codec-Plug-in muss dafür Platz lassen, und das PAD einer Access Unit gehört zum Audio der nächsten.
 - Einstellungen und Label kommen aus einem Text, siehe `docs/examples/pad.conf`.
 
-Nicht umgesetzt: mehr als ein Datenunterfeld je Feld, Diashow (MOT), die Umsetzung anderer Zeichen nach EBU Latin und die Signalisierung der Anwendung im FIC, die zum Multiplexer gehört. Nicht mit einem Empfänger oder externen Analysator erprobt.
+Nicht umgesetzt: mehr als ein Datenunterfeld je Feld, die Umsetzung anderer Zeichen nach EBU Latin und die Signalisierung der Anwendung im FIC, die zum Multiplexer gehört. Nicht mit einem Empfänger oder externen Analysator erprobt.
 
 ## 🔧 Was heute vorhanden ist
 
@@ -104,6 +104,7 @@ Nicht umgesetzt: mehr als ein Datenunterfeld je Feld, Diashow (MOT), die Umsetzu
 - DAB+: ein Datenmodell aus Ensemble, Diensten, Komponenten und dynamischem Labeltext, mit Validierung und Textleser, das Verpacken bereits codierter Access Units in Audio-Superframes und das dynamische Label mit DL-Plus-Tags als programmbegleitende Daten. Keine DAB+-Audiocodierung.
 - Ein Multiband-Audioprozessor für FM (48 kHz Eingang, 192 kHz Ausgang) als Bibliothek, mit synthetischen Signalen erprobt.
 - Ein Codec-Verzeichnis in C++, das meldet, dass noch kein Codec vorhanden ist, und die oben beschriebene einsteckbare Codec-Schnittstelle. Es gibt keinen echten Audio-Codec.
+- Ein Dienst betreibt beide Wege: DAB+-Superframes mit stummem Audio oder aus einem vom Benutzer gewählten externen Encoder, mit Dynamic Label und Slideshow, in eine Datei oder als EDI über TCP. Die ersten Stufen eines eigenen AAC-Encoders sind vorhanden und können noch kein Audio codieren.
 
 Alle Einstellungen kommen aus Konfigurationstexten, siehe `docs/examples/`. Alles läuft auf einem Host mit synthetischen Daten; auf SYNWAVE-Hardware ist noch nichts gelaufen.
 

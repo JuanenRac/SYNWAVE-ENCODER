@@ -95,7 +95,7 @@ Un complemento implementa `Codec`, registra una fábrica en el catálogo y se el
 - `data_stream_element` envuelve un campo PAD como primer elemento de una unidad de acceso DAB+ (ETSI TS 102 563, apartado 5.4). El códec enchufable debe dejarle sitio, y el PAD de una unidad de acceso pertenece al audio de la siguiente.
 - Los ajustes y la etiqueta salen de un texto, véase `docs/examples/pad.conf`.
 
-Sin hacer: más de un subcampo de datos por campo, presentación de imágenes (MOT), la conversión de otros caracteres a EBU Latin y la señalización de la aplicación en el FIC, que corresponde al multiplexor. No se ha probado con un receptor ni con un analizador externo.
+Sin hacer: más de un subcampo de datos por campo, la conversión de otros caracteres a EBU Latin y la señalización de la aplicación en el FIC, que corresponde al multiplexor. No se ha probado con un receptor ni con un analizador externo.
 
 ## 🔧 Qué hay hoy
 
@@ -104,6 +104,7 @@ Sin hacer: más de un subcampo de datos por campo, presentación de imágenes (M
 - DAB+: un modelo de datos de múltiplex, servicios, componentes y texto de etiqueta dinámica, con validación y lector de texto, el empaquetado de unidades de acceso ya codificadas en supertramas de audio y la etiqueta dinámica con marcas DL Plus como datos asociados al programa. Sin codificación de audio DAB+.
 - Un procesador de audio multibanda para FM (entrada a 48 kHz, salida a 192 kHz), como biblioteca probada con señales sintéticas.
 - Un registro de códecs en C++ que informa de que todavía no hay ninguno, y la interfaz de códec enchufable descrita arriba. No hay ningún códec de audio real.
+- Un servicio ejecuta las dos vías: supertramas DAB+ con audio en silencio o de un codificador externo elegido por el usuario, con etiqueta dinámica y diapositivas, a un fichero o como EDI por TCP. Existen las primeras etapas de un codificador AAC propio, que aún no codifica audio.
 
 Todos los ajustes salen de textos de configuración, véase `docs/examples/`. Todo se ejecuta en un equipo anfitrión con datos sintéticos; nada se ha ejecutado en hardware SYNWAVE.
 
