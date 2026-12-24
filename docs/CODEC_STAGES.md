@@ -6,12 +6,27 @@ the first stages of an encoder of its own.
 
 ## An external encoder
 
-`include/synwave/external_encoder.hpp` runs a program that you supply, as a process of its own, and reads the DAB+ audio
-super frames that it writes to its standard output. Every super frame is checked (Fire code, header, access unit CRCs and
-Reed-Solomon bytes) before it is accepted; damaged data is dropped, not repaired. It is off by default; see
-`docs/examples/external_encoder.conf`. SYNWAVE includes, links and distributes no encoder: the licence and the patent terms
-of the program you use are yours to check. No real encoder has been tried with this input, only a stand-in process in the
-host test. An encoder that sends its output as EDI can instead reach the multiplex through the EDI input of SYNWAVE-MUX.
+A DAB+ encoder that you supply runs as a program of its own. There are two ways to connect it:
+
+- **Super frames on standard output.** `include/synwave/external_encoder.hpp` runs the program and reads the DAB+ audio
+  super frames that it writes. Every super frame is checked (Fire code, header, access unit CRCs and Reed-Solomon bytes)
+  before it is accepted; damaged data is dropped, not repaired. It is off by default; see
+  `docs/examples/external_encoder.conf`.
+- **EDI.** An encoder that feeds a multiplexer, such as ODR-AudioEnc, sends its output as EDI with the STI-D profile
+  (`DSTI`). It does not go through `synwave-encoderd`: point it at a network input of `synwave-muxd`, or name it as
+  `tcp:ADDRESS:PORT` or `udp:ADDRESS:PORT` in the DAB chain settings of SYNWAVE-MUX. The multiplexer takes the data as it
+  comes and does not check the super frames.
+
+SYNWAVE includes, links and distributes no encoder: the licence and the patent terms of the program you use are yours to
+check. ODR-AudioEnc, for example, mixes licences (Apache 2.0, LGPL, GPL and, for its HE-AAC part, the licence of the
+Fraunhofer FDK AAC library, which grants no patent licence). No real encoder has been tried with either way, only stand-in
+programs that code no audio.
+
+## The codec interface
+
+`include/synwave/codec.hpp` has an interface for a codec inside the program (`Codec`, `CodecCatalog`: PCM frames in,
+access units out) with a test codec that is not audio. No real codec implements it, the service does not use it yet and
+there is no loader of plug-ins.
 
 ## What is here, and how it is checked
 
