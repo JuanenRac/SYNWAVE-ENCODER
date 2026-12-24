@@ -6,10 +6,11 @@
 # =============================================================================
 """The whole DAB+ path against a receiver that is not ours.
 
-synwave-encoderd codes two tones into DAB+ super frames with a dynamic label, synwave-muxd (SYNWAVE-MUX) puts them into an
+synwave-encoderd codes two tones into DAB+ super frames (or DAB Layer II frames) with a dynamic label, synwave-muxd (SYNWAVE-MUX) puts them into an
 ETI(NI) file and the dablin receiver decodes that file. The tones must come back, one on each side, and the receiver must not
-report a damaged header, Reed-Solomon row or access unit. It is done twice: AAC LC at 128 kbit/s, and HE-AAC (SBR) at
-64 kbit/s, where noise from 2 to 12 kHz is added and its part above the crossover must come back at its level. Usage:
+report a damaged header, Reed-Solomon row, access unit or CRC. It is done four times: AAC LC at 128 kbit/s; HE-AAC (SBR)
+at 64 and HE-AAC v2 (parametric stereo) at 48 kbit/s, where noise from 2 to 12 kHz is added and its part above the
+crossover must come back at its level; and classic DAB (Layer II) at 160 kbit/s. Usage:
 python3 tools/chain_check.py build/synwave-encoderd path/to/synwave-muxd
 """
 
@@ -37,7 +38,8 @@ def high_band(x):
     return float(np.sqrt(2 * np.sum(np.abs(spectrum[(f >= 9000) & (f < 12000)]) ** 2)) / len(x))
 
 
-def run_chain(encoderd, muxd, bitrate, sbr):
+def run_chain(encoderd, muxd, codec, bitrate):
+    sbr = codec in ("HE-AAC", "HE-AAC v2")
     with tempfile.TemporaryDirectory() as name:
         folder = pathlib.Path(name)
         t = np.arange(RATE * SECONDS) / RATE
@@ -54,13 +56,16 @@ def run_chain(encoderd, muxd, bitrate, sbr):
         (folder / "tones.raw").write_bytes(np.round(audio * 32767).astype("<i2").tobytes())
         frames = SECONDS * 1000 // 24
         (folder / "encoderd.conf").write_text(
-            "source = aac\nbitrate_kbps = %d\nsbr = %s\nsubchannel_id = 1\ndab_input = file:tones.raw\n"
-            "superframe_file = programme.dabp\npace = fast\nmax_frames = %d\n" % (bitrate, "on" if sbr else "off", frames),
+            "source = %s\nbitrate_kbps = %d\nsubchannel_id = 1\ndab_input = file:tones.raw\n"
+            "superframe_file = programme.dabp\npace = fast\nmax_frames = %d\n%s"
+            % ("mp2" if codec == "MP2" else "aac", bitrate, frames,
+               "sbr = on\nps = %s\n" % ("on" if codec == "HE-AAC v2" else "off") if sbr else ""),
             encoding="utf-8")
         (folder / "multiplex.conf").write_text(
             "[ensemble]\nid = 4FFF\nlabel = SYNWAVE Lab\nshort_label = SYNWAVE\nalarm = off\n\n"
-            "[subchannel 1]\nbitrate_kbps = %d\nlevel = 3\n\n"
-            "[service 4001]\nlabel = Test Tones\nshort_label = Tones\ncomponent = 1 dab+\n" % bitrate, encoding="utf-8")
+            "[subchannel 1]\nbitrate_kbps = %d\nlevel = 3\n%s\n"
+            "[service 4001]\nlabel = Test Tones\nshort_label = Tones\ncomponent = 1 %s\n" % (bitrate, "protection = uep\n" if codec == "MP2" else "", "dab" if codec == "MP2" else "dab+"),
+            encoding="utf-8")
         (folder / "muxd.conf").write_text(
             "multiplex_file = multiplex.conf\ninput.1 = file:programme.dabp\neti_file = out.eti\npace = fast\n"
             "max_frames = %d\n" % (frames - 10), encoding="utf-8")
@@ -90,7 +95,13 @@ def run_chain(encoderd, muxd, bitrate, sbr):
             failures.append("the band above the crossover did not come back")
         if "HE-AAC" not in log:
             failures.append("the receiver did not see HE-AAC")
-    if abs(left - 0.4) > 0.02 or abs(right - 0.3) > 0.02 or leak > 0.005:
+    if codec == "HE-AAC v2":
+        # Parametric stereo says only how loud each side is in a band: the tones come back on their sides, not alone.
+        if "Parametric Stereo" not in log and "HE-AAC v2" not in log:
+            failures.append("the receiver did not see parametric stereo")
+        if left < 0.25 or right < 0.18 or leak > 0.3 * min(left, right):
+            failures.append("the tones did not come back on their sides")
+    elif abs(left - 0.4) > 0.02 or abs(right - 0.3) > 0.02 or leak > 0.005:
         failures.append("the tones did not come back")
     damage = re.findall(r"(?i)[^\n]*(?:mismatch|uncorrect|corrected|crc|firecode|sync lost)[^\n]*", log)
     if damage:
@@ -101,10 +112,10 @@ def run_chain(encoderd, muxd, bitrate, sbr):
 def main():
     encoderd, muxd = (str(pathlib.Path(p).resolve()) for p in sys.argv[1:3])
     failures = []
-    for bitrate, sbr in ((128, False), (64, True)):
-        name = "%s at %d kbit/s" % ("HE-AAC" if sbr else "AAC LC", bitrate)
+    for codec, bitrate in (("AAC LC", 128), ("HE-AAC", 64), ("HE-AAC v2", 48), ("MP2", 160)):
+        name = "%s at %d kbit/s" % (codec, bitrate)
         print("==", name, flush=True)
-        failures += ["%s: %s" % (name, f) for f in run_chain(encoderd, muxd, bitrate, sbr)]
+        failures += ["%s: %s" % (name, f) for f in run_chain(encoderd, muxd, codec, bitrate)]
     for failure in failures:
         print("FAIL", failure)
     return 1 if failures else 0

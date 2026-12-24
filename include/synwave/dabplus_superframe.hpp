@@ -22,6 +22,9 @@ namespace synwave::encoder::dabplus {
 // here and no codec is included. A super frame covers 120 ms and is carried in five logical frames of the sub-channel.
 // The reader checks a super frame and does not correct errors.
 
+// At this bit rate and below the DAB+ audio of SYNWAVE always has SBR.
+inline constexpr unsigned kSbrAlwaysKbps = 48;
+
 struct AudioParams {
     bool dac_48k = true;          // decoder output rate: 48 kHz, or 32 kHz
     bool sbr = true;              // spectral band replication: the AAC core runs at half the output rate

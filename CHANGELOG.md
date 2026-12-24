@@ -6,7 +6,14 @@ All notable changes to this project are documented here.
 
 ### Added
 
+- HE-AAC v2 (parametric stereo) in the AAC encoder (`include/synwave/ps_encoder.hpp`), off unless asked for: `ps = on` with `sbr = on` in the service, `--ps on` in `synwave-aacenc`. Ten bands of intensity difference and coherence, one set a frame, and an energy keeping down-mix; no phase parameters. The two code books are established and checked against a decoder used as a black box (`tools/derive_ps_tables.py`). Checked with software decoders only.
+- MPEG Layer II encoder for classic DAB (`include/synwave/mp2_encoder.hpp`, ETSI TS 103 466): 48 and 24 kHz, one channel or stereo, every DAB bit rate, with the CRC of the side information, the scale factor CRC and the programme associated data; `source = mp2` in the service and the offline tool `synwave-mp2enc`. No joint stereo. Checked with software decoders only.
+- The AAC and Layer II encoders are measured beside FFmpeg and fdkaac in CI (`tools/compare_references.py`), and the chain check runs HE-AAC v2 and Layer II through the multiplexer into the dablin receiver.
 - `http:` inputs follow redirections, at most five, to an address of the internet or to the configured host; one that points to another machine of the computer or of its network is refused.
+
+### Changed
+
+- The DAB+ audio of the encoder and of the service always has SBR at 48 kbit/s and below, also when `sbr` is off: these rates are no longer coded as plain AAC LC. They need 48 kHz, and 8 kbit/s (16 kbit/s in stereo without `ps`) is refused.
 
 ### Fixed
 

@@ -161,9 +161,80 @@ int test_aac(const std::filesystem::path& dir) {
                   .empty());
         CHECK(frame.params.sbr && frame.aus.size() == 3);
     }
+    // At 48 kbit/s the stream has SBR without being asked for, silent audio too.
+    for (const char* text : {"source = aac\nbitrate_kbps = 48\ndab_input = file:tone.raw\nsuperframe_file = rule.dabp\n",
+                             "source = silence\nbitrate_kbps = 48\nsuperframe_file = quiet.dabp\n"}) {
+        CHECK(service::parse_config(text, c).empty());
+        CHECK(!c.sbr);
+        service::Service ruled;
+        CHECK(ruled.open(c, dir.string()).empty());
+        for (int i = 0; i < 20; ++i) {
+            ruled.tick(i * 24);
+        }
+        const std::string bytes = load(dir / (c.source == service::Source::Aac ? "rule.dabp" : "quiet.dabp"));
+        CHECK(!bytes.empty() && bytes.size() % 720 == 0);
+        dabplus::SuperFrame frame;
+        CHECK(dabplus::read_super_frame(Bytes(bytes.begin(), bytes.begin() + 720), 48, frame).empty());
+        CHECK(frame.params.sbr && frame.aus.size() == 3);
+    }
     CHECK(service::parse_config("source = aac\nbitrate_kbps = 8\ndab_input = file:tone.raw\n", c).empty());
     service::Service low;
     CHECK(!low.open(c, dir.string()).empty());
+    return 0;
+}
+
+// Classic DAB audio (Layer II) and HE-AAC v2 from a file, through the service.
+int test_coded_paths(const std::filesystem::path& dir) {
+    std::string raw;
+    for (int n = 0; n < 48000 * 2; ++n) {
+        const int v = (n / 2 % 48) * 500 - 12000;
+        raw.push_back(static_cast<char>(v & 0xFF));
+        raw.push_back(static_cast<char>((v >> 8) & 0xFF));
+    }
+    save(dir / "audio.raw", raw);
+    service::Config c;
+    for (const char* bad : {"source = mp2", "source = mp2\ndab_input = file:audio.raw\nbitrate_kbps = 80",
+                            "source = mp2\ndab_input = file:audio.raw\nmp2_sample_rate = 32000",
+                            "source = aac\ndab_input = file:audio.raw\nps = on",
+                            "source = aac\ndab_input = file:audio.raw\nsbr = on\nstereo = no\nps = on"}) {
+        CHECK(!service::parse_config(bad, c).empty());
+    }
+    for (const char* rate : {"48000", "24000"}) {
+        CHECK(service::parse_config("source = mp2\nbitrate_kbps = 128\ndab_input = file:audio.raw\nsuperframe_file = out.mp2\n"
+                                    "pad_file = pad.conf\nmp2_sample_rate = " + std::string(rate) + "\n",
+                                    c)
+                  .empty());
+        service::Service s;
+        CHECK(s.open(c, dir.string()).empty());
+        for (int i = 0; i < 50; ++i) {
+            s.tick(i * 24);
+        }
+        const std::string out = load(dir / "out.mp2");
+        CHECK(out.size() % 384 == 0 && out.size() >= 48 * 384);
+        CHECK(static_cast<unsigned char>(out[0]) == 0xFF &&
+              static_cast<unsigned char>(out[1]) == (std::string(rate) == "48000" ? 0xFC : 0xF4));
+        CHECK(s.status().find("\"source\":\"mp2\"") != std::string::npos);
+    }
+#ifndef SYNWAVE_NO_AAC_ENCODER
+    CHECK(service::parse_config("source = aac\nbitrate_kbps = 32\nsbr = on\nps = on\ndab_input = file:audio.raw\n"
+                                "superframe_file = v2.dabp\n",
+                                c)
+              .empty());
+    service::Service s;
+    CHECK(s.open(c, dir.string()).empty());
+    for (int i = 0; i < 100; ++i) {
+        s.tick(i * 24);
+    }
+    const std::string out = load(dir / "v2.dabp");
+    CHECK(out.size() >= 2 * 480);
+    for (std::size_t at = 0; at + 480 <= out.size(); at += 480) {
+        const std::vector<std::uint8_t> frame(out.begin() + static_cast<std::ptrdiff_t>(at),
+                                              out.begin() + static_cast<std::ptrdiff_t>(at + 480));
+        dabplus::SuperFrame read;
+        CHECK(dabplus::read_super_frame(frame, 32, read).empty());
+        CHECK(read.params.ps && read.params.sbr && !read.params.stereo);
+    }
+#endif
     return 0;
 }
 
@@ -177,6 +248,7 @@ int main() {
     result = result != 0 ? result : test_dab(dir);
     result = result != 0 ? result : test_network_and_fm(dir);
     result = result != 0 ? result : test_aac(dir);
+    result = result != 0 ? result : test_coded_paths(dir);
     std::filesystem::remove_all(dir);
     return result;
 }

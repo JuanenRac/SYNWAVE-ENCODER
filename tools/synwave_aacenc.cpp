@@ -4,10 +4,11 @@
 // GPL-3.0-or-later - see LICENSE
 // =============================================================================
 // DAB+ audio super frames from raw PCM with SYNWAVE's own AAC LC encoder, offline.
-//   synwave-aacenc --bitrate 128 [--rate 48000] [--channels 2] [--sbr on] --in pcm_s16le.raw [--out programme.dabp]
+//   synwave-aacenc --bitrate 128 [--rate 48000] [--channels 2] [--sbr on [--ps on]] --in pcm_s16le.raw [--out programme.dabp]
 //                  [--loas units.loas]
 // --loas writes the same access units in a LATM/LOAS stream, which ordinary AAC decoders read (used to check the encoder).
-// --sbr on codes HE-AAC (48000 only, off unless given); --loas is for AAC LC only.
+// --sbr on codes HE-AAC (48000 only, off unless given above 48 kbit/s, always used at 48 and below), --ps on with it HE-AAC v2 (parametric stereo, two channels only);
+// --loas is for AAC LC only.
 
 #include <algorithm>
 #include <chrono>
@@ -70,6 +71,7 @@ int main(int argc, char** argv) {
     std::string out;
     std::string stream;
     bool sbr = false;
+    bool ps = false;
     for (int i = 1; i + 1 < argc; i += 2) {
         const std::string key = argv[i];
         const std::string value = argv[i + 1];
@@ -82,6 +84,8 @@ int main(int argc, char** argv) {
             channels = number;
         } else if (key == "--sbr" && (value == "on" || value == "off")) {
             sbr = value == "on";
+        } else if (key == "--ps" && (value == "on" || value == "off")) {
+            ps = value == "on";
         } else if (key == "--in") {
             in = value;
         } else if (key == "--out") {
@@ -110,7 +114,7 @@ int main(int argc, char** argv) {
         return fail("--loas is for AAC LC only");
     }
     enc::aac::SuperFrameEncoder encoder;
-    const std::string problem = encoder.configure(rate, channels == 2, bitrate, sbr);
+    const std::string problem = encoder.configure(rate, channels == 2, bitrate, sbr, ps);
     if (!problem.empty()) {
         return fail(problem);
     }

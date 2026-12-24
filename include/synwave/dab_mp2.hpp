@@ -16,9 +16,8 @@
 namespace synwave::encoder::mp2 {
 
 // The frame layer of classic DAB audio: MPEG audio Layer II as ETSI EN 300 401 (clause 7) uses it, at 48 kHz (a frame of
-// 24 ms, one logical frame) or 24 kHz (48 ms, two logical frames). Only the header and the sizes are read. No audio is
-// coded or decoded: the bit allocation, the CRCs, the scale factors and the samples need the tables of ISO/IEC 11172-3 and
-// 13818-3, which are not part of this repository. The frames of an external Layer II encoder pass through unchanged.
+// 24 ms, one logical frame) or 24 kHz (48 ms, two logical frames). Only the header and the sizes are here; the audio coding
+// is in mp2_encoder.hpp and nothing decodes it. The frames of an external Layer II encoder pass through unchanged.
 
 enum class Mode : unsigned { Stereo = 0, JointStereo = 1, DualChannel = 2, SingleChannel = 3 };
 

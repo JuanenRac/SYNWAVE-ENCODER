@@ -162,7 +162,19 @@ int test_super_frames() {
             }
         }
     }
-    // Without SBR asked for, nothing changes.
+    // At 48 kbit/s and below SBR is used whether it is asked for or not; above, only when asked for.
+    for (const unsigned bitrate : {24U, 40U, 48U}) {
+        CHECK(encoder.configure(48000, true, bitrate, false).empty());
+        CHECK(encoder.params().sbr);
+        std::vector<float> pcm(encoder.samples() * 2);
+        std::vector<std::uint8_t> frame;
+        CHECK(encoder.encode(pcm.data(), {}, frame).empty());
+        dabplus::SuperFrame read;
+        CHECK(dabplus::read_super_frame(frame, bitrate, read).empty());
+        CHECK(read.params.sbr);
+    }
+    CHECK(!encoder.configure(32000, true, 48, false).empty());  // SBR takes 48000
+    CHECK(encoder.configure(48000, true, 56, false).empty() && !encoder.params().sbr);
     CHECK(encoder.configure(48000, true, 128).empty());
     CHECK(!encoder.params().sbr && encoder.samples() == 5760);
     return 0;

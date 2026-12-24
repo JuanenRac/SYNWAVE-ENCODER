@@ -66,7 +66,7 @@ int main() {
                 aac::SuperFrameEncoder encoder;
                 const std::string problem = encoder.configure(rate, stereo, bitrate);
                 if (!problem.empty()) {
-                    CHECK(bitrate < 24);
+                    CHECK(bitrate < 24 || (rate == 32000 && bitrate <= dabplus::kSbrAlwaysKbps));
                     continue;
                 }
                 const std::vector<float> pcm = signal(encoder.samples() * 3, stereo ? 2 : 1, bitrate);
@@ -76,8 +76,10 @@ int main() {
                     CHECK(frame.size() == 120U * (bitrate / 8));
                     dabplus::SuperFrame read;
                     CHECK(dabplus::read_super_frame(frame, bitrate, read).empty());
-                    CHECK(!read.params.sbr && !read.params.ps && read.params.stereo == stereo && read.params.dac_48k == (rate == 48000));
-                    CHECK(read.aus.size() == (rate == 48000 ? 6U : 4U));
+                    const bool sbr = bitrate <= dabplus::kSbrAlwaysKbps;  // the rule of low bit rates
+                    CHECK(read.params.sbr == sbr && !read.params.ps);
+                    CHECK(read.params.stereo == stereo && read.params.dac_48k == (rate == 48000));
+                    CHECK(read.aus.size() == (sbr ? 3U : rate == 48000 ? 6U : 4U));
                 }
             }
         }
