@@ -10,6 +10,7 @@
 #include <cstddef>
 #include <cstdint>
 #include <deque>
+#include <optional>
 #include <string>
 #include <string_view>
 #include <vector>
@@ -30,43 +31,90 @@
 #endif
 
 #include "synwave/dabplus_superframe.hpp"
+#include "synwave/pft.hpp"
 
 namespace synwave::encoder::contribution {
 
-// The way of a DAB+ stream to the multiplexer: each logical frame of 24 ms as an EDI AF packet with a DETI item and one
-// sub-channel item (ETSI TS 102 693), over a TCP connection that this side opens. Also the non-blocking TCP listener that
-// takes PCM for the FM path. Addresses are numbers only. Nothing is opened unless the configuration asks for it.
+// The way of a DAB+ stream to the multiplexer: each logical frame of 24 ms as an EDI AF packet (ETSI TS 102 821) with one
+// stream item (ETSI TS 102 693), either with the DETI items of a multiplex or with the DSTI items of a single stream (STI-D),
+// with or without a time stamp. It goes over a TCP connection that this side opens, or as UDP datagrams, whole or cut into
+// PFT fragments with or without Reed-Solomon. Also the non-blocking TCP listener that takes PCM for the FM path. Addresses
+// are numbers only. Nothing is opened unless the configuration asks for it.
 
 using Bytes = std::vector<std::uint8_t>;
 
+// ATST: when the frame is to be on air (ETSI TS 102 693).
+struct Timestamp {
+    std::uint8_t utco = 0;      // TAI - UTC - 32
+    std::uint32_t seconds = 0;  // since 2000-01-01, with UTCO added
+    std::uint32_t tsta = 0;     // 1/16384000 s within the second
+};
+
+// The time stamp of the instant `unix_ms` (milliseconds since 1970, UTC) with `tai_utc` seconds between TAI and UTC.
+inline Timestamp timestamp_of(std::int64_t unix_ms, unsigned tai_utc) {
+    constexpr std::int64_t kUnix2000 = 946684800;
+    Timestamp t;
+    t.utco = static_cast<std::uint8_t>(tai_utc - 32);
+    t.seconds = static_cast<std::uint32_t>(unix_ms / 1000 - kUnix2000 + t.utco);
+    t.tsta = static_cast<std::uint32_t>((unix_ms % 1000) * 16384);
+    return t;
+}
+
+struct AfOptions {
+    bool dsti = false;
+    std::optional<Timestamp> time;
+};
+
 // The AF packet of one logical frame. `count` numbers the frames; `data` is bit rate times 3 bytes.
-inline Bytes af_packet(std::uint64_t count, unsigned scid, const Bytes& data) {
+inline Bytes af_packet(std::uint64_t count, unsigned scid, const Bytes& data, const AfOptions& options = {}) {
     Bytes payload;
     const auto put16 = [](Bytes& out, std::size_t value) {
         out.push_back(static_cast<std::uint8_t>((value >> 8) & 0xFFU));
         out.push_back(static_cast<std::uint8_t>(value & 0xFFU));
     };
-    const auto tag = [&](const char* name, const Bytes& value) {
-        payload.insert(payload.end(), name, name + 4);
+    const auto tag = [&](const std::string& name, const Bytes& value) {
+        payload.insert(payload.end(), name.begin(), name.end());
         put16(payload, (value.size() * 8) >> 16);
         put16(payload, value.size() * 8);
         payload.insert(payload.end(), value.begin(), value.end());
     };
-    tag("*ptr", {'D', 'E', 'T', 'I', 0, 0, 0, 0});
+    const auto put_time = [&](Bytes& out) {
+        const Timestamp& t = *options.time;
+        out.push_back(t.utco);
+        put16(out, t.seconds >> 16);
+        put16(out, t.seconds);
+        out.push_back(static_cast<std::uint8_t>((t.tsta >> 16) & 0xFFU));
+        put16(out, t.tsta);
+    };
     const unsigned frame = static_cast<unsigned>(count % 5000);
-    Bytes deti;
-    put16(deti, ((frame / 250U) << 8) | (frame % 250U));  // no FIC and no time stamp
-    deti.push_back(0xFF);                                  // STAT: no error
-    deti.push_back(static_cast<std::uint8_t>((1U << 6) | ((frame % 8U) << 3)));
-    put16(deti, 0xFFFF);
-    tag("deti", deti);
-    Bytes stream = {static_cast<std::uint8_t>((scid & 0x3FU) << 2), 0, 0};
-    stream.insert(stream.end(), data.begin(), data.end());
-    const char name[4] = {'e', 's', 't', 1};
-    payload.insert(payload.end(), name, name + 4);
-    put16(payload, (stream.size() * 8) >> 16);
-    put16(payload, stream.size() * 8);
-    payload.insert(payload.end(), stream.begin(), stream.end());
+    const unsigned counter = ((frame / 250U) << 8) | (frame % 250U);
+    if (options.dsti) {
+        tag("*ptr", {'D', 'S', 'T', 'I', 0, 0, 0, 0});
+        Bytes dsti;
+        put16(dsti, counter | (options.time ? 0x4000U : 0U));  // no STI header and no RFAD
+        if (options.time) {
+            put_time(dsti);
+        }
+        tag("dsti", dsti);
+        // ISTC: stream type 0, the sub-channel number as the stream identifier.
+        Bytes stream = {0, 0, static_cast<std::uint8_t>(scid & 0x3FU)};
+        stream.insert(stream.end(), data.begin(), data.end());
+        tag(std::string{'s', 's', 0, 1}, stream);
+    } else {
+        tag("*ptr", {'D', 'E', 'T', 'I', 0, 0, 0, 0});
+        Bytes deti;
+        put16(deti, counter | (options.time ? 0x8000U : 0U));  // no FIC
+        deti.push_back(0xFF);                                  // STAT: no error
+        deti.push_back(static_cast<std::uint8_t>((1U << 6) | ((frame % 8U) << 3)));
+        put16(deti, 0xFFFF);
+        if (options.time) {
+            put_time(deti);
+        }
+        tag("deti", deti);
+        Bytes stream = {static_cast<std::uint8_t>((scid & 0x3FU) << 2), 0, 0};
+        stream.insert(stream.end(), data.begin(), data.end());
+        tag(std::string{'e', 's', 't', 1}, stream);
+    }
 
     Bytes out = {'A', 'F'};
     put16(out, payload.size() >> 16);
@@ -288,6 +336,58 @@ private:
     bool enabled_ = false;
     bool connected_ = false;
     std::size_t connections_ = 0;
+    std::size_t dropped_ = 0;
+};
+
+// AF packets as UDP datagrams to one address, unicast or multicast: each packet whole, or as PFT fragments.
+class UdpSender {
+public:
+    UdpSender() = default;
+    UdpSender(const UdpSender&) = delete;
+    UdpSender& operator=(const UdpSender&) = delete;
+    ~UdpSender() { detail::shut(handle_); }
+
+    bool open(const Endpoint& endpoint, const std::optional<pft::Options>& fragments) {
+        detail::shut(handle_);
+        if (!to_address(endpoint, target_) || !detail::tcp_socket_ready()) {
+            return false;
+        }
+        handle_ = socket(AF_INET, SOCK_DGRAM, IPPROTO_UDP);
+        if (handle_ == kNone) {
+            return false;
+        }
+        detail::non_blocking(handle_);
+        fragments_ = fragments;
+        return true;
+    }
+
+    void send(const Bytes& packet) {
+        if (handle_ == kNone) {
+            return;
+        }
+        if (!fragments_) {
+            datagram(packet);
+            return;
+        }
+        for (const Bytes& fragment : pft::fragment(*fragments_, packet, sequence_)) {
+            datagram(fragment);
+        }
+        ++sequence_;
+    }
+
+    std::size_t dropped() const { return dropped_; }  // datagrams the system did not take
+
+private:
+    void datagram(const Bytes& data) {
+        const long sent = static_cast<long>(sendto(handle_, reinterpret_cast<const char*>(data.data()), static_cast<int>(data.size()), 0,
+                                                   reinterpret_cast<const sockaddr*>(&target_), sizeof(target_)));
+        dropped_ += sent == static_cast<long>(data.size()) ? 0U : 1U;
+    }
+
+    Handle handle_ = kNone;
+    sockaddr_in target_{};
+    std::optional<pft::Options> fragments_;
+    std::uint16_t sequence_ = 0;
     std::size_t dropped_ = 0;
 };
 

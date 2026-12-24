@@ -44,7 +44,7 @@ int test_settings() {
 int test_dab(const std::filesystem::path& dir) {
     save(dir / "pad.conf", "subfield_bytes = 16\ntext = Hello\n");
     std::filesystem::create_directories(dir / "slides");
-    save(dir / "slides" / "a.png", std::string("\x89PNG\r\n\x1a\n", 8) + std::string(600, 'x'));
+    save(dir / "slides" / "a.png", std::string("\x89PNG\r\n\x1a\n", 8) + std::string(600, 'x') + std::string("IEND\xAE\x42\x60\x82", 8));
     save(dir / "slides" / "b.jpg", "not a picture");
     service::Config c;
     CHECK(service::parse_config("bitrate_kbps = 64\npad_file = pad.conf\nslides_dir = slides\nstate_file = state\n"

@@ -27,6 +27,30 @@ constexpr unsigned kMotStart = 12;
 constexpr unsigned kMotContinuation = 13;
 constexpr unsigned kLengthIndicator = 1;
 
+// What a picture can carry besides its name (ETSI TS 101 499): the category it belongs to with its place in it, and links.
+struct SlideInfo {
+    unsigned category = 0;  // 1 to 255, with `slide`; 0 for none
+    unsigned slide = 0;     // 1 to 255
+    std::string category_title;
+    std::string click_url;     // ClickThroughURL
+    std::string location_url;  // AlternativeLocationURL
+};
+
+inline std::string validate(const SlideInfo& info) {
+    if (info.category > 255 || info.slide > 255 || (info.category == 0) != (info.slide == 0)) {
+        return "category and slide are 1 to 255 and go together";
+    }
+    if (info.category_title.size() > 128 || (!info.category_title.empty() && info.category == 0)) {
+        return "a category title is at most 128 bytes and needs a category";
+    }
+    for (const std::string* url : {&info.click_url, &info.location_url}) {
+        if (url->size() > 512 || std::any_of(url->begin(), url->end(), [](char c) { return c <= 0x20 || c >= 0x7F; })) {
+            return "a link is at most 512 characters of ASCII without blanks";
+        }
+    }
+    return std::string();
+}
+
 // One data group and the application types of its first and its later X-PAD sub-fields.
 struct PadGroup {
     unsigned start = kMotStart;
@@ -53,9 +77,10 @@ public:
     // The data groups of one picture, each preceded by its length indicator. `name` is the ContentName (1 to 100 bytes of
     // ASCII); a receiver takes two objects with the same transport id as the same object. Empty when the picture is not a
     // JPEG or PNG, is larger than kSlideMaxBytes or the name cannot be used.
-    std::vector<PadGroup> encode(const std::vector<std::uint8_t>& image, const std::string& name, std::uint16_t transport_id) {
+    std::vector<PadGroup> encode(const std::vector<std::uint8_t>& image, const std::string& name, std::uint16_t transport_id,
+                                 const SlideInfo& info = {}) {
         const unsigned subtype = image_subtype(image);
-        if (subtype == 0 || image.size() > kSlideMaxBytes || name.empty() || name.size() > 100) {
+        if (subtype == 0 || image.size() > kSlideMaxBytes || name.empty() || name.size() > 100 || !validate(info).empty()) {
             return {};
         }
         std::vector<std::uint8_t> extension = {0x85, 0x00, 0x00, 0x00, 0x00};  // TriggerTime: now
@@ -63,6 +88,27 @@ public:
         extension.push_back(static_cast<std::uint8_t>(name.size() + 1));
         extension.push_back(0x40);  // character set: ISO Latin 1
         extension.insert(extension.end(), name.begin(), name.end());
+        // A parameter of variable length: 11 and the parameter id, then one or two bytes of length.
+        const auto parameter = [&extension](std::uint8_t id, const std::string& value) {
+            extension.push_back(static_cast<std::uint8_t>(0xC0U | id));
+            if (value.size() > 127) {
+                extension.push_back(static_cast<std::uint8_t>(0x80U | (value.size() >> 8)));
+            }
+            extension.push_back(static_cast<std::uint8_t>(value.size() & 0xFFU));
+            extension.insert(extension.end(), value.begin(), value.end());
+        };
+        if (info.category != 0) {
+            parameter(0x25, {static_cast<char>(info.category), static_cast<char>(info.slide)});
+        }
+        if (!info.category_title.empty()) {
+            parameter(0x26, info.category_title);
+        }
+        if (!info.click_url.empty()) {
+            parameter(0x27, info.click_url);
+        }
+        if (!info.location_url.empty()) {
+            parameter(0x28, info.location_url);
+        }
         const std::uint32_t body = static_cast<std::uint32_t>(image.size());
         const std::uint32_t header = static_cast<std::uint32_t>(7 + extension.size());
         // Header core: BodySize(28) HeaderSize(13) ContentType(6, image) ContentSubType(9).

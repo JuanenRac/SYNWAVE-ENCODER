@@ -45,7 +45,7 @@ GPL-3.0-or-later - see LICENSE
 | 技术栈 | C++20 |
 | 目标环境 | 计算模块上的 Linux |
 | 许可证 | GPL-3.0-or-later |
-| 测试 | 33 (`ctest`) |
+| 测试 | 34 (`ctest`) |
 
 ## 📡 项目简介
 
@@ -67,7 +67,7 @@ SYNWAVE 是一个数字 FM（87-108 MHz）与 DAB（174-230 MHz）发射机/激�
 
 ### 可插拔的编解码器接口
 
-`include/synwave/codec.hpp` 定义了如何接入音频编解码器。SYNWAVE 不随附、不链接也不分发任何真实的音频编解码器：DAB+ 音频需要 HE-AAC，而针对它的开源编码器都带有与本项目 GPL 不兼容的许可或专利条件。该接口让 DAB+ 帧组装（SYNWAVE-MUX 构建 FIC、MSC 和复用集）可以在没有编解码器的情况下编写和测试，也让用户可以接入自己选择的编解码器，该编解码器单独提供，绝不会加入本仓库。
+`include/synwave/codec.hpp` 定义了如何接入音频编解码器。SYNWAVE 不链接也不分发任何第三方编解码器：本仓库的 AAC LC 与 HE-AAC 编码器为自行编写（专利说明见 `docs/CODEC_STAGES.md`）。用户也可以通过该接口接入自选并另行提供的编解码器。
 
 - `CodecConfig`：PCM 采样率、声道数（1 或 2）、目标比特率（8 至 384 kbps）以及一帧中每声道的采样数（DAB+ 帧长为 960）。`validate()` 检查范围。
 - `PcmFrame`：一帧介于 -1 与 +1 之间的交错浮点数，数量恰好为 `frame_samples * channels`。
@@ -91,16 +91,16 @@ SYNWAVE 是一个数字 FM（87-108 MHz）与 DAB（174-230 MHz）发射机/激�
 
 `include/synwave/dab_pad.hpp` 随音频发送文字：ETSI EN 300 401（7.4 条）的动态标签以及 ETSI TS 102 980 的 DL Plus 标记命令。
 
-- `Inserter::set_message` 接收最长 128 字节的标签（UTF-8，或 EBU Latin 与 ASCII 共有的字符）以及最多四个 DL Plus 标记；`next_pad_field` 返回下一个音频帧或访问单元的 X-PAD 和 F-PAD 字节，并重复发送标签直到它改变。`clear_display` 要求接收机清除显示。
+- `Inserter::set_message` 接收最长 128 字节的标签（UTF-8，或每字符一字节的 EBU Latin 字符集）以及最多四个 DL Plus 标记；`next_pad_field` 返回下一个音频帧或访问单元的 X-PAD 和 F-PAD 字节，并重复发送标签直到它改变。`clear_display` 要求接收机清除显示。
 - 标签按 16 字节分段发送，每段带 CRC，整个标签发完后才发送其 DL Plus 命令；切换位和链接位随变化更新。支持短 X-PAD 和可变长度 X-PAD，每个字段一个数据子字段。
 - `data_stream_element` 将 PAD 字段封装为 DAB+ 访问单元的第一个元素（ETSI TS 102 563 的 5.4 条）。编解码器插件需要为它留出空间，一个访问单元的 PAD 属于下一个访问单元的音频。
 - 设置和标签来自文本，见 `docs/examples/pad.conf`。
 
 尚未实现：每个字段多于一个数据子字段、其他字符到 EBU Latin 的转换，以及在 FIC 中通告该应用（这属于复用器）。尚未用接收机或外部分析仪试过。
 
-### 音频输入与流标题
+### 音频输入、EDI 与节目数据
 
-`include/synwave/stream_input.hpp` 为服务提供音频：循环播放的文件、TCP 上的原始 PCM、L16 或 L24 的 RTP、Icecast 风格的 HTTP 流，或用户自己的程序。不附带任何解码器：压缩流需要用户提供的程序。流或文本文件的标题会成为动态标签，外部 DAB+ 编码器可通过标准输入接收音频（仅限 Linux）。详情见 `docs/RUNNING.md`。
+`include/synwave/stream_input.hpp` 为服务提供音频：循环播放的文件、TCP 上的原始 PCM、L16 或 L24 的 RTP、由 SDP 文件描述的 AES67、经 ALSA 的声卡（含 USB）、Icecast 风格的 HTTP 流，或用户自己的程序。自带时钟的信号源会重采样到服务的时钟，并报告电平与静音；不包含任何压缩音频解码器。通过 TCP 或 UDP 的 EDI 向复用器供数，可选 PFT 与 Reed-Solomon。动态标签可在曲名与电台消息之间轮换，幻灯片来自受监视的文件夹。详见 `docs/RUNNING.md`。
 
 ## 🔧 当前内容
 
@@ -113,6 +113,7 @@ SYNWAVE 是一个数字 FM（87-108 MHz）与 DAB（174-230 MHz）发射机/激�
 - `synwave-dabframes` 把访问单元文件当作不透明字节打包成供 SYNWAVE-MUX 使用的 DAB+ 超帧并进行检查；另有传统 DAB 音频（MPEG Layer II）的帧层。两者都不编码音频。它还可以把动态标签和 MOT 幻灯片放入这些超帧（尚未用接收机验证）。
 
 所有设置都来自配置文本，见 `docs/examples/`。一切都在主机上用合成数据运行；尚未在 SYNWAVE 硬件上运行过任何内容。
+- 实时输入（ALSA 与 USB 声卡、AES67、RTP）带时钟漂移补偿、电平与静音检测；通过 TCP 和 UDP 输出 EDI；已在 CI 中经回环地址用其他程序验证，未用真实设备验证。
 
 ## 📊 项目状态
 

@@ -4,6 +4,14 @@ All notable changes to this project are documented here.
 
 ## [Unreleased]
 
+- New audio inputs of the service: a sound card through ALSA (`alsa:DEVICE`, USB cards included) and AES67 or other L16 / L24 streams described by an SDP file (`sdp:NAME`), with the choice of a stereo pair and of the network port.
+- Clock drift compensation of live inputs: a buffer at a set level and a resampler that follows the source clock by up to 500 ppm, with its figures in the status file.
+- Peak and RMS levels and silence detection of each path, an optional end of the service on silence (exit code 3) and a gain per input.
+- EDI output over TCP and UDP to up to four addresses, with PFT and Reed-Solomon protection, the single stream form (DSTI) and time stamps.
+- Dynamic label in the complete EBU Latin repertoire, several labels in turn (`labels_file`), artist and title lines in `dls_file` and a clear command.
+- Slideshow from a watched folder: new pictures first, unfinished files wait, a time between pictures, removal after sending, and category, title and links from a `.params` file.
+- CI checks of the live inputs, EDI outputs and programme data with FFmpeg, ALSA, dablin and the receiver and EDI analyzer of SYNWAVE-TOOLS (`tools/live_check.py`).
+
 - HE-AAC (spectral band replication) in the AAC encoder (`include/synwave/sbr_encoder.hpp`), off unless asked for: `sbr = on` in the service, `--sbr on` in `synwave-aacenc`, at 48 kHz. Own 64 band analysis bank, a core at 24 kHz, envelopes, noise floors and inverse filtering; no parametric stereo, coupling or added sinusoids. Checked with software decoders only. HE-AAC may need a patent licence: see `docs/CODEC_STAGES.md`.
 - The two SBR Huffman code books are established and checked against a decoder used as a black box (`tools/derive_sbr_tables.py`), the output is decoded and measured with libfaad2 in CI (`tools/sbr_check.py`), and the chain check also runs HE-AAC at 64 kbit/s into the dablin receiver.
 - CI check of the whole DAB+ path: audio through the AAC encoder, the multiplexer of SYNWAVE-MUX and an ETI file into the dablin receiver (`tools/chain_check.py`).

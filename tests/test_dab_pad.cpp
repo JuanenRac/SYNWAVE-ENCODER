@@ -208,9 +208,20 @@ int refusals() {
     for (const char* bad : {"\xC3", "\xC0\xAF", "\xED\xA0\x80", "\xF4\x90\x80\x80", "\x80", "a\tb", "a\x7F", "\xC2\x85"}) {
         CHECK(!pad::validate_text(bad, pad::Charset::Utf8, n).empty());
     }
-    for (const char* bad : {"$", "\\", "^", "`", "{", "\xC3\xB1"}) {
+    for (const char* bad : {"\\", "^", "`", "{", "\xE6\xBC\xA2"}) {  // not in EBU Latin
         CHECK(!pad::validate_text(bad, pad::Charset::EbuLatin, n).empty());
     }
+    // EBU Latin has its own codes: 0x24 is not the dollar sign, and accented letters take one byte each.
+    CHECK(pad::validate_text("$5 \xC3\xB1 \xE2\x82\xAC", pad::Charset::EbuLatin, n).empty() && n == 6);
+    CHECK(pad::encode_label("A$\xC3\xB1\xC3\xA9\xE2\x82\xAC", pad::Charset::EbuLatin) == "A\xAB\x9A\x82\xA9");
+    CHECK(pad::encode_label("\xC3\xA9", pad::Charset::Utf8) == "\xC3\xA9");
+    CHECK(pad::to_ebu_repertoire("Rock \xE2\x80\x99n\xE2\x80\x99 {roll} \xE6\xBC\xA2") == "Rock 'n' (roll) ?");
+    std::string accents;
+    for (int i = 0; i < 128; ++i) {
+        accents += "\xC3\xA9";
+    }
+    CHECK(pad::validate_text(accents, pad::Charset::EbuLatin, n).empty() && n == 128);
+    CHECK(!pad::validate_text(accents + "e", pad::Charset::EbuLatin, n).empty());
     CHECK(pad::validate_text("News\x0B and\x1F more\x0A text", pad::Charset::EbuLatin, n).empty() && n == 21);
     CHECK(!pad::validate_text("12345678901234567\x0B", pad::Charset::Utf8, n).empty());
     CHECK(pad::validate_text("1234567890123456\x0A" "1234567890123456\x0B", pad::Charset::Utf8, n).empty());

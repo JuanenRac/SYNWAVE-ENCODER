@@ -45,7 +45,7 @@ GPL-3.0-or-later - see LICENSE
 | Technik | C++20 |
 | Ziel | Linux auf dem Rechenmodul |
 | Lizenz | GPL-3.0-or-later |
-| Tests | 33 (`ctest`) |
+| Tests | 34 (`ctest`) |
 
 ## 📡 Worum es geht
 
@@ -67,7 +67,7 @@ Nur FM, ein Träger, kein Leistungsverstärker. Die Arbeit beginnt gleichzeitig 
 
 ### Einsteckbare Codec-Schnittstelle
 
-`include/synwave/codec.hpp` legt fest, wie ein Audio-Codec angebunden wird. SYNWAVE liefert, linkt oder verteilt keinen echten Audio-Codec: DAB+-Audio braucht HE-AAC, und jeder offene Encoder dafür hat Lizenz- oder Patentbedingungen, die mit der GPL dieses Projekts nicht vereinbar sind. Die Schnittstelle erlaubt es, den DAB+-Frameaufbau (SYNWAVE-MUX baut FIC, MSC und Ensemble) ohne Codec zu schreiben und zu testen, und lässt Nutzer einen Codec ihrer Wahl einstecken, der getrennt bereitgestellt und nie diesem Repository hinzugefügt wird.
+`include/synwave/codec.hpp` legt fest, wie ein Audio-Codec angebunden wird. SYNWAVE linkt und liefert keinen fremden Codec: der AAC-LC- und HE-AAC-Encoder dieses Repositorys ist selbst geschrieben (`docs/CODEC_STAGES.md`, mit dem Patenthinweis). Über die Schnittstelle kann außerdem ein selbst gewählter, getrennt bereitgestellter Codec eingesteckt werden.
 
 - `CodecConfig`: PCM-Abtastrate, Kanäle (1 oder 2), Zielbitrate (8 bis 384 kbps) und Samples pro Kanal in einem Frame (960 ist die DAB+-Framelänge). `validate()` prüft die Bereiche.
 - `PcmFrame`: ein Frame verschachtelter Gleitkommawerte zwischen -1 und +1, genau `frame_samples * channels` Werte.
@@ -91,16 +91,16 @@ Ein Plug-in implementiert `Codec`, registriert eine Fabrik im Katalog und wird m
 
 `include/synwave/dab_pad.hpp` sendet einen Text mit dem Audio: das dynamische Label nach ETSI EN 300 401 (Abschnitt 7.4) und den DL-Plus-Befehl nach ETSI TS 102 980.
 
-- `Inserter::set_message` nimmt ein Label von bis zu 128 Bytes (UTF-8 oder die Zeichen, die EBU Latin mit ASCII gemeinsam hat) und bis zu vier DL-Plus-Tags; `next_pad_field` liefert die X-PAD- und F-PAD-Bytes des nächsten Audioframes bzw. der nächsten Access Unit und wiederholt das Label, bis es sich ändert. `clear_display` fordert die Empfänger auf, es zu entfernen.
+- `Inserter::set_message` nimmt ein Label von bis zu 128 Bytes (UTF-8 oder das EBU-Latin-Repertoire mit einem Byte je Zeichen) und bis zu vier DL-Plus-Tags; `next_pad_field` liefert die X-PAD- und F-PAD-Bytes des nächsten Audioframes bzw. der nächsten Access Unit und wiederholt das Label, bis es sich ändert. `clear_display` fordert die Empfänger auf, es zu entfernen.
 - Das Label wird in Segmenten von 16 Bytes mit je eigener CRC gesendet, vollständig vor seinem DL-Plus-Befehl; Toggle- und Link-Bits folgen den Änderungen. Kurzes X-PAD und X-PAD variabler Größe, ein Datenunterfeld je Feld.
 - `data_stream_element` verpackt ein PAD-Feld als erstes Element einer DAB+-Access-Unit (ETSI TS 102 563, Abschnitt 5.4). Das Codec-Plug-in muss dafür Platz lassen, und das PAD einer Access Unit gehört zum Audio der nächsten.
 - Einstellungen und Label kommen aus einem Text, siehe `docs/examples/pad.conf`.
 
 Nicht umgesetzt: mehr als ein Datenunterfeld je Feld, die Umsetzung anderer Zeichen nach EBU Latin und die Signalisierung der Anwendung im FIC, die zum Multiplexer gehört. Nicht mit einem Empfänger oder externen Analysator erprobt.
 
-### Audioeingänge und Titel aus dem Stream
+### Audioeingänge, EDI und Programmdaten
 
-`include/synwave/stream_input.hpp` liefert dem Dienst das Audio: eine Datei in Schleife, unkomprimiertes PCM über TCP, RTP mit L16 oder L24, ein HTTP-Stream nach Icecast-Art oder ein Programm des Nutzers. Ein Decoder ist nicht enthalten: komprimierte Streams brauchen ein Programm des Nutzers. Der Titel eines Streams oder einer Textdatei wird zum dynamischen Label, und ein externer DAB+-Encoder kann über seine Standardeingabe gespeist werden (nur Linux). Einzelheiten in `docs/RUNNING.md`.
+`include/synwave/stream_input.hpp` liefert dem Dienst das Audio: eine Datei in Schleife, unkomprimiertes PCM über TCP, RTP mit L16 oder L24, AES67 nach einer SDP-Datei, eine Soundkarte (auch USB) über ALSA, ein HTTP-Stream nach Icecast-Art oder ein Programm des Nutzers. Eine Quelle mit eigenem Takt wird auf den des Dienstes umgetastet, Pegel und Stille werden gemeldet, und ein Decoder für komprimiertes Audio ist nicht enthalten. Der Multiplexer wird mit EDI über TCP oder UDP versorgt, auf Wunsch mit PFT und Reed-Solomon. Das dynamische Label kann zwischen Titel und Sendermeldungen wechseln, die Bilder kommen aus einem überwachten Ordner. Einzelheiten in `docs/RUNNING.md`.
 
 ## 🔧 Was heute vorhanden ist
 
@@ -113,6 +113,7 @@ Nicht umgesetzt: mehr als ein Datenunterfeld je Feld, die Umsetzung anderer Zeic
 - `synwave-dabframes` packt eine Datei mit Access Units, als undurchsichtige Bytes behandelt, in DAB+-Superframes für SYNWAVE-MUX und prüft sie; außerdem gibt es eine Rahmenschicht für klassisches DAB-Audio (MPEG Layer II). Keines codiert Audio. Es kann außerdem das dynamische Label und die MOT-Diashow in diese Superframes einsetzen (nicht mit einem Empfänger erprobt).
 
 Alle Einstellungen kommen aus Konfigurationstexten, siehe `docs/examples/`. Alles läuft auf einem Host mit synthetischen Daten; auf SYNWAVE-Hardware ist noch nichts gelaufen.
+- Live-Eingänge (ALSA- und USB-Soundkarten, AES67 und RTP) mit Ausgleich der Taktabweichung, Pegeln und Stilleerkennung; EDI-Ausgabe über TCP und UDP; in der CI mit anderen Programmen über die Loopback-Adresse geprüft, nicht mit echten Geräten.
 
 ## 📊 Projektstatus
 

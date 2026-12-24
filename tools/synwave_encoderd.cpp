@@ -5,7 +5,8 @@
 // =============================================================================
 
 // The encoder service: synwave-encoderd --config FILE [--check]. It runs until SIGINT or SIGTERM (or max_frames). --check
-// reads the configuration and the files it names and stops. See docs/RUNNING.md.
+// reads the configuration and the files it names and stops. Exit code 3 when silence_exit is on and an input has gone
+// silent. See docs/RUNNING.md.
 
 #include <chrono>
 #include <csignal>
@@ -75,7 +76,8 @@ int main(int argc, char** argv) {
         std::string directory = std::filesystem::path(file).parent_path().string();
         if (check_only) {  // open nothing: no sockets, no output files
             config.superframe_file.clear();
-            config.edi_connect.reset();
+            config.edi_connect.clear();
+            config.edi_udp.clear();
             config.fm_output_file.clear();
             config.label_out_file.clear();
             config.dry_run = true;
@@ -109,6 +111,11 @@ int main(int argc, char** argv) {
             }
         }
         encoder.tick(due);
+        if (encoder.silent_exit_due()) {
+            encoder.write_status();
+            std::fprintf(stderr, "synwave-encoderd: the input has gone silent\n");
+            return 3;
+        }
         if (steady_ms() >= next_report) {
             next_report = steady_ms() + config.status_interval_ms;
             if (!encoder.write_status()) {
