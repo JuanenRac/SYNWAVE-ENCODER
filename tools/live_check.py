@@ -11,7 +11,7 @@ into synwave-muxd (SYNWAVE-MUX) into an ETI(NI) file, which the software receive
 
 1. an AES67 stream of FFmpeg (RTP, L24, described by its SDP file), EDI out as UDP with PFT and Reed-Solomon, a label in
    EBU Latin with accented letters and a picture with category and link;
-2. the sound card input (arecord on the ALSA loopback card, into which aplay plays a tone), EDI out as DSTI over TCP with
+2. the sound card input (arecord on a virtual sound card, into which aplay plays a tone), EDI out as DSTI over TCP with
    time stamps; the silence after the tone must be reported;
 3. EDI as UDP read by the EDI analyzer of SYNWAVE-TOOLS.
 
@@ -154,21 +154,21 @@ def aes67(folder, encoderd, muxd, tools, expect):
 
 
 def sound_card(folder, encoderd, muxd, tools, expect):
-    # 8 s of a tone played into the ALSA loopback card (snd-aloop); the service records its other end, which gives silence
-    # before and after.
+    # 8 s of a tone played into a virtual sound card (a PulseAudio null sink behind the ALSA device "pulse"); the service
+    # records it back, with silence before and after.
     t = np.arange(RATE * 8) / RATE
     (folder / "tone.raw").write_bytes(np.repeat(np.round(16000 * np.sin(2 * np.pi * 440 * t)).astype("<i2"), 2).tobytes())
     player = None
 
     def play():
         time.sleep(2)
-        return subprocess.Popen(["aplay", "-q", "-D", "plughw:Loopback,0,0", "-t", "raw", "-f", "S16_LE", "-r", "48000",
+        return subprocess.Popen(["aplay", "-q", "-D", "pulse", "-t", "raw", "-f", "S16_LE", "-r", "48000",
                                  "-c", "2", str(folder / "tone.raw")])
 
     later = concurrent.futures.ThreadPoolExecutor(1).submit(play)
     try:
         status = Chain(folder, encoderd, muxd, "tcp:127.0.0.1:9106",
-                       "source = aac\ndab_input = alsa:plughw:Loopback,1,0\nsilence_after_s = 5\nedi_connect = 127.0.0.1:9106\n"
+                       "source = aac\ndab_input = alsa:pulse\nsilence_after_s = 5\nedi_connect = 127.0.0.1:9106\n"
                        "edi_protocol = dsti\nedi_timestamp_ms = 500\n").run()
     finally:
         player = later.result()

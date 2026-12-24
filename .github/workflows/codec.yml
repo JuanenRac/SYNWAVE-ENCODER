@@ -134,9 +134,14 @@ jobs:
       - name: Install the test programs
         run: |
           sudo apt-get update
-          sudo apt-get install -y dablin ffmpeg alsa-utils libfaad2 python3-numpy "linux-modules-extra-$(uname -r)"
-          sudo modprobe snd-aloop
-          sudo chmod a+rw /dev/snd/*
+          sudo apt-get install -y dablin ffmpeg alsa-utils libfaad2 python3-numpy pulseaudio pulseaudio-utils libasound2-plugins
+      - name: Make a virtual sound card
+        run: |
+          # A PulseAudio null sink: what aplay plays into the ALSA device "pulse" is what arecord records from it, in real time.
+          pulseaudio --daemonize=yes --exit-idle-time=-1
+          pactl load-module module-null-sink sink_name=loop
+          pactl set-default-sink loop
+          pactl set-default-source loop.monitor
       - name: Build
         run: |
           cmake -S . -B build -DCMAKE_BUILD_TYPE=Release
