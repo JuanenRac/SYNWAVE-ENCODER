@@ -39,6 +39,7 @@
 #include "synwave/pad_source.hpp"
 #include "synwave/pipe_process.hpp"
 #include "synwave/processor_settings.hpp"
+#include "synwave/rate32.hpp"
 #include "synwave/stream_input.hpp"
 #include "synwave/text_config.hpp"
 
@@ -63,10 +64,16 @@ constexpr std::size_t kMaxEdiOutputs = 4;
 
 enum class Source { Off, Silence, External, Aac, Mp2 };
 
+// How the two sides are coded. Auto follows the keys `stereo` and `ps`.
+enum class ChannelMode { Auto, Mono, Stereo, JointStereo, DualMono, ParametricStereo };
+
 struct Config {
     Source source = Source::Silence;
     unsigned bitrate_kbps = 64;
     bool stereo = true;
+    ChannelMode channel_mode = ChannelMode::Auto;  // docs/CODEC_STAGES.md has the support matrix
+    unsigned dab_sample_rate = 48000;  // DAB+: 48000, or 32000 (the input stays at 48000 and is converted)
+    bool psy_improved = true;          // source = aac: the second psychoacoustic model; psy_model = classic for the first
     unsigned mp2_sample_rate = 48000;  // source = mp2: 48000, or 24000 (frames of 48 ms)
     bool sbr = false;  // source = aac: HE-AAC, off unless asked for; always used at 48 kbit/s and below
     bool ps = false;   // source = aac with sbr: parametric stereo (HE-AAC v2), off unless asked for
@@ -110,12 +117,18 @@ struct Config {
 };
 
 inline mp2::Header mp2_header(const Config& c) {
-    return {c.mp2_sample_rate, c.bitrate_kbps, c.stereo ? mp2::Mode::Stereo : mp2::Mode::SingleChannel};
+    const mp2::Mode mode = !c.stereo                                    ? mp2::Mode::SingleChannel
+                           : c.channel_mode == ChannelMode::JointStereo ? mp2::Mode::JointStereo
+                           : c.channel_mode == ChannelMode::DualMono    ? mp2::Mode::DualChannel
+                                                                        : mp2::Mode::Stereo;
+    return {c.mp2_sample_rate, c.bitrate_kbps, mode};
 }
 
 // Reads "key = value" lines. An empty string on success; otherwise `config` is left unchanged and the string names the line.
 inline std::string parse_config(std::string_view source, Config& config) {
     Config c;
+    std::optional<bool> stereo_key;
+    std::optional<bool> ps_key;
     for (const text::Line& line : text::lines_of(source)) {
         const std::string where = "line " + std::to_string(line.number) + ": ";
         std::string key;
@@ -145,15 +158,29 @@ inline std::string parse_config(std::string_view source, Config& config) {
         } else if (key == "bitrate_kbps") {
             ok = text::to_unsigned(value, 10, 192UL, whole) && dabplus::subchannel_index(static_cast<unsigned>(whole)) != 0;
             c.bitrate_kbps = static_cast<unsigned>(whole);
+        } else if (key == "channel_mode") {
+            constexpr std::array<std::string_view, 6> names = {"auto", "mono", "stereo", "joint_stereo", "dual_mono",
+                                                               "parametric_stereo"};
+            const auto found = std::find(names.begin(), names.end(), value);
+            ok = found != names.end();
+            c.channel_mode = static_cast<ChannelMode>(ok ? found - names.begin() : 0);
+        } else if (key == "psy_model") {
+            ok = value == "improved" || value == "classic";
+            c.psy_improved = value != "classic";
+        } else if (key == "dab_sample_rate") {
+            ok = text::to_unsigned(value, 10, 48000UL, whole) && (whole == 48000 || whole == 32000);
+            c.dab_sample_rate = static_cast<unsigned>(whole);
         } else if (key == "mp2_sample_rate") {
             ok = text::to_unsigned(value, 10, 48000UL, whole) && (whole == 48000 || whole == 24000);
             c.mp2_sample_rate = static_cast<unsigned>(whole);
         } else if (key == "stereo") {
             ok = text::to_bool(value, c.stereo);
+            stereo_key = c.stereo;
         } else if (key == "sbr") {
             ok = text::to_bool(value, c.sbr);
         } else if (key == "ps") {
             ok = text::to_bool(value, c.ps);
+            ps_key = c.ps;
         } else if (key == "subchannel_id") {
             ok = text::to_unsigned(value, 10, 63UL, whole);
             c.subchannel_id = static_cast<unsigned>(whole);
@@ -215,8 +242,10 @@ inline std::string parse_config(std::string_view source, Config& config) {
             }
         } else if (in != nullptr && option == "_format") {
             ok = parse_sample_format(value, in->format.format);
+        } else if (in != nullptr && option == "_downmix") {
+            ok = text::to_bool(value, in->downmix);
         } else if (in != nullptr && option == "_channels") {
-            ok = text::to_unsigned(value, 10, 2UL, whole) && whole >= 1;
+            ok = text::to_unsigned(value, 10, static_cast<unsigned long>(kMostChannels), whole) && whole >= 1;
             in->format.channels = static_cast<unsigned>(whole);
         } else if (in != nullptr && option == "_drift") {
             ok = value == "auto" || value == "on" || value == "off";
@@ -275,6 +304,33 @@ inline std::string parse_config(std::string_view source, Config& config) {
     if (c.edi_fec != 0 && !c.edi_pft) {
         return "edi_fec needs edi_pft = on";
     }
+    if (c.channel_mode != ChannelMode::Auto) {
+        const bool two = c.channel_mode != ChannelMode::Mono;
+        const bool parametric = c.channel_mode == ChannelMode::ParametricStereo;
+        if ((stereo_key && *stereo_key != two) || (ps_key && *ps_key != parametric)) {
+            return "channel_mode contradicts stereo or ps: leave those keys out";
+        }
+        c.stereo = two;
+        c.ps = parametric;
+    }
+    if (c.channel_mode == ChannelMode::DualMono && c.source != Source::Mp2) {
+        return "channel_mode = dual_mono needs source = mp2: DAB+ (ETSI TS 102 563) has no dual mono mode";
+    }
+    if (c.channel_mode == ChannelMode::ParametricStereo && c.source == Source::Mp2) {
+        return "channel_mode = parametric_stereo needs source = aac: Layer II has no parametric stereo";
+    }
+    if (c.source == Source::External && c.channel_mode != ChannelMode::Auto && c.channel_mode != ChannelMode::Mono &&
+        c.channel_mode != ChannelMode::Stereo) {
+        return "source = external: the external encoder chooses how it codes; channel_mode = mono or stereo sets what it is fed";
+    }
+    if (c.dab_sample_rate != 48000 && c.source != Source::Aac && c.source != Source::Silence) {
+        return "dab_sample_rate = 32000 needs source = aac or silence";
+    }
+    for (const input::Settings* in : {&c.fm_input, &c.dab_input}) {
+        if (in->spec.kind != input::Kind::None && in->spec.kind != input::Kind::Sdp && in->format.channels > 2 && !in->downmix) {
+            return "an input of more than two channels needs its _downmix = on";
+        }
+    }
     const bool fm_input = c.fm_input.spec.kind != input::Kind::None;
     const bool dab_input = c.dab_input.spec.kind != input::Kind::None || c.dab_input_is_fm;
 #ifdef SYNWAVE_NO_AAC_ENCODER
@@ -290,6 +346,9 @@ inline std::string parse_config(std::string_view source, Config& config) {
     }
     if (c.ps && (c.source != Source::Aac || !(c.sbr || c.bitrate_kbps <= dabplus::kSbrAlwaysKbps) || !c.stereo)) {
         return "ps needs source = aac, stereo = on and sbr = on (or 48 kbit/s or less)";
+    }
+    if (c.ps && c.bitrate_kbps < 16) {
+        return "parametric stereo needs 16 kbit/s or more";
     }
     if (c.source == Source::Aac && !dab_input) {
         return "source = aac needs dab_input";
@@ -366,6 +425,7 @@ public:
         const std::uint64_t limit = static_cast<std::uint64_t>(config.file_max_mb) << 20;
         params_ = dabplus::AudioParams{};
         params_.sbr = config.sbr || config.bitrate_kbps <= dabplus::kSbrAlwaysKbps;  // the silence of this service too
+        params_.dac_48k = config.dab_sample_rate == 48000;
         params_.stereo = config.stereo && !config.ps;
         params_.ps = config.ps;
         if (!config.superframe_file.empty() && !superframes_.open(path(config.superframe_file), limit)) {
@@ -417,7 +477,9 @@ public:
         }
 #ifndef SYNWAVE_NO_AAC_ENCODER
         if (config.source == Source::Aac) {
-            const std::string problem = own_.configure(48000, config.stereo, config.bitrate_kbps, config.sbr, config.ps);
+            const std::string problem = own_.configure(config.dab_sample_rate, config.stereo, config.bitrate_kbps, config.sbr, config.ps,
+                                                      config.channel_mode != ChannelMode::Stereo, config.psy_improved);
+            resampler_.reset();
             if (!problem.empty()) {
                 return "source = aac: " + problem;
             }
@@ -468,14 +530,18 @@ public:
                     read_external(now_ms);
                 }
             }
-            if (!pending_.empty()) {
+            // A Layer II frame at 24 kHz is two logical frames, and the first must go in an even one (ETSI TS 103 466): the
+            // pairs are pushed whole, so an even number waiting means that the next is a first half.
+            const bool wait = config_.source == Source::Mp2 && config_.mp2_sample_rate == 24000 && !pending_.empty() &&
+                              pending_.size() % 2 == 0 && frames_ % 2 != 0;
+            if (!pending_.empty() && !wait) {
                 const Bytes& frame = pending_.front();
                 superframes_.write(frame.data(), frame.size());
                 send(frame, now_ms);
                 pending_.pop_front();
                 ++frames_sent_;
             } else {
-                ++underruns_;
+                underruns_ += wait ? 0 : 1;
                 for (const auto& sender : senders_) {
                     sender->flush(now_ms);
                 }
@@ -1023,6 +1089,9 @@ private:
         if (frames_ == 0) {
             make_super_frame();
         }
+        if (config_.dab_sample_rate == 32000) {
+            audio = resampler_.process(audio);  // 48 to 32 kHz
+        }
         for (std::size_t i = 0; i + 1 < audio.size(); i += 2) {
             if (config_.stereo) {
                 gathered_.push_back(audio[i]);
@@ -1190,6 +1259,7 @@ private:
     dabplus::AudioParams params_;
 #ifndef SYNWAVE_NO_AAC_ENCODER
     aac::SuperFrameEncoder own_;
+    To32k resampler_;  // dab_sample_rate = 32000
 #endif
     std::vector<float> gathered_;
     mp2::Encoder mp2_;

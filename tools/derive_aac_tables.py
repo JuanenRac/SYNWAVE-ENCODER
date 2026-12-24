@@ -30,7 +30,7 @@ FAAD_FMT_FLOAT = 4
 
 class Info(ctypes.Structure):
     _fields_ = [("bytesconsumed", ctypes.c_ulong), ("samples", ctypes.c_ulong), ("channels", ctypes.c_ubyte),
-                ("error", ctypes.c_ubyte), ("rest", ctypes.c_ubyte * 2048)]
+                ("error", ctypes.c_ubyte), ("samplerate", ctypes.c_ulong), ("rest", ctypes.c_ubyte * 2048)]
 
 
 class Config(ctypes.Structure):

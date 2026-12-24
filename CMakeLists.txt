@@ -117,6 +117,8 @@ add_test(NAME dabframes_mp2_check COMMAND synwave-dabframes mp2-check --bitrate 
 set_tests_properties(dabframes_pack PROPERTIES DEPENDS dabframes_test_units)
 set_tests_properties(dabframes_check PROPERTIES DEPENDS dabframes_pack)
 set_tests_properties(dabframes_mp2_check PROPERTIES DEPENDS dabframes_mp2_test)
+add_test(NAME dabframes_sbr_rule COMMAND synwave-dabframes silence --bitrate 48 --sbr off --superframes 1 --out rule.dabp)
+set_tests_properties(dabframes_sbr_rule PROPERTIES WILL_FAIL TRUE)
 # Super frames with the dynamic label of a metadata file, and coded units that leave room for it.
 add_test(NAME dabframes_silence_pad
          COMMAND synwave-dabframes silence --bitrate 64 --superframes 20 --pad "${CMAKE_CURRENT_SOURCE_DIR}/docs/examples/pad.conf"

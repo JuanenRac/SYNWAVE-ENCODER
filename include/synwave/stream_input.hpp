@@ -563,9 +563,10 @@ private:
     bool started_ = false;
 };
 
-// The header of a WAV file: PCM of 16 or 24 bits or 32-bit float, mono or stereo, at 48 kHz. `begin` and `size` give the
-// samples. An empty string on success.
-inline std::string parse_wav(const Bytes& file, AudioFormat& format, std::size_t& begin, std::size_t& size) {
+// The header of a WAV file: PCM of 16 or 24 bits or 32-bit float, mono or stereo (`most` 8: up to eight channels), at 48 kHz.
+// `begin` and `size` give the samples. An empty string on success.
+inline std::string parse_wav(const Bytes& file, AudioFormat& format, std::size_t& begin, std::size_t& size,
+                             unsigned most = 2) {
     const auto u16 = [&](std::size_t at) { return static_cast<unsigned>(file[at]) | (static_cast<unsigned>(file[at + 1]) << 8); };
     const auto u32 = [&](std::size_t at) { return static_cast<std::uint32_t>(u16(at)) | (static_cast<std::uint32_t>(u16(at + 2)) << 16); };
     if (file.size() < 12 || std::memcmp(file.data(), "RIFF", 4) != 0 || std::memcmp(file.data() + 8, "WAVE", 4) != 0) {
@@ -598,8 +599,8 @@ inline std::string parse_wav(const Bytes& file, AudioFormat& format, std::size_t
             if (!have_format) {
                 return "the WAV file has no format before its data";
             }
-            if (found.channels < 1 || found.channels > 2 || found.sample_rate_hz != kSampleRate) {
-                return "the WAV file must be mono or stereo at 48000 Hz";
+            if (found.channels < 1 || found.channels > most || found.sample_rate_hz != kSampleRate) {
+                return most > 2 ? "the WAV file must have 1 to 8 channels at 48000 Hz" : "the WAV file must be mono or stereo at 48000 Hz";
             }
             format = found;
             begin = body;
@@ -628,6 +629,7 @@ struct Settings {
     int gain_db = 0;
     std::string interface;  // RTP and AES67 multicast: the address of the network port; empty lets the system choose
     unsigned pair = 1;      // AES67 with more than two channels: the first channel of the stereo pair taken
+    bool downmix = false;   // inputs of 3 to 8 channels mixed down to two (downmix_to_stereo), instead of a pair
 };
 
 // One audio input. Every call of read() gives the next `frames` sample frames as interleaved stereo at 48 kHz.
@@ -645,8 +647,8 @@ public:
         directory_ = directory;
         format_ = settings.format;
         format_.sample_rate_hz = kSampleRate;
-        if (frame_bytes(format_) == 0 || format_.channels > 2) {
-            return "the input must be mono or stereo";
+        if (frame_bytes(format_) == 0 || format_.channels > (settings.downmix ? kMostChannels : 2U)) {
+            return "the input must be mono or stereo, or have the down-mix on (up to eight channels)";
         }
         const Spec& spec = settings_.spec;
         if (spec.kind == Kind::Http && settings_.decoder.empty()) {
@@ -754,6 +756,10 @@ private:
             stereo = std::move(samples);
             return;
         }
+        if (format_.channels > 2) {
+            stereo = downmix_to_stereo(samples, format_.channels);
+            return;
+        }
         stereo.clear();
         stereo.reserve(samples.size() * 2);
         for (const float v : samples) {
@@ -809,13 +815,13 @@ private:
         if (!contribution::to_address(settings_.spec.endpoint, ignored)) {
             return settings_.spec.target + ": the address is not a numeric IPv4 address";
         }
-        if (stream.channels > 1 && (settings_.pair < 1 || settings_.pair >= stream.channels)) {
+        if (!settings_.downmix && stream.channels > 1 && (settings_.pair < 1 || settings_.pair >= stream.channels)) {
             return "the stream has no such pair of channels";
         }
         payload_type_ = static_cast<int>(stream.payload_type);
         format_.format = stream.bits == 16 ? SampleFormat::S16 : SampleFormat::S24;
         wire_channels_ = stream.channels;
-        format_.channels = stream.channels == 1 ? 1 : 2;
+        format_.channels = stream.channels == 1 ? 1 : settings_.downmix ? stream.channels : 2;
         return std::string();
     }
 
@@ -839,7 +845,7 @@ private:
         if (extension == ".wav" || extension == ".WAV") {
             std::size_t begin = 0;
             std::size_t size = 0;
-            const std::string problem = parse_wav(file_, format_, begin, size);
+            const std::string problem = parse_wav(file_, format_, begin, size, settings_.downmix ? kMostChannels : 2U);
             if (!problem.empty()) {
                 return name + ": " + problem;
             }
@@ -952,7 +958,7 @@ private:
             }
             Bytes ordered;
             rtp_.push(packet, static_cast<std::size_t>(got), ordered);
-            if (wire_channels_ > 2) {
+            if (wire_channels_ > 2 && !settings_.downmix) {
                 take_pair(ordered);
             }
             const std::size_t width = bytes_per_sample(format_.format);

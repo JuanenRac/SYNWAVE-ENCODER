@@ -66,6 +66,12 @@ bool read(const std::vector<std::uint8_t>& frame, const mp2::Header& h, Side& ou
     }
     const unsigned channels = h.mode == mp2::Mode::SingleChannel ? 1 : 2;
     const unsigned each = h.bitrate_kbps / channels;
+    // In a joint stereo stream each frame says itself whether it is plain or intensity stereo, and from which subband.
+    const unsigned frame_mode = frame[3] >> 6;
+    const std::size_t bound = frame_mode == 1 ? 4 + 4 * ((frame[3] >> 4) & 3U) : 32;
+    if (h.mode == mp2::Mode::JointStereo ? frame_mode > 1 : frame_mode != static_cast<unsigned>(h.mode)) {
+        return false;
+    }
     Reader r{frame, 32};
     const unsigned sent_crc = r.take(16);
     std::vector<bool> protected_bits;
@@ -77,12 +83,15 @@ bool read(const std::vector<std::uint8_t>& frame, const mp2::Header& h, Side& ou
     const std::size_t start = r.at;
     for (std::size_t sb = 0; sb < 32; ++sb) {
         const mp2::detail::Quantisers q = mp2::detail::quantisers(h.sample_rate_hz, each, sb);
-        for (unsigned c = 0; c < channels && q.bits != 0; ++c) {
+        for (unsigned c = 0; c < (sb < bound ? channels : 1U) && q.bits != 0; ++c) {
             const unsigned index = r.take(q.bits);
             if (index > q.steps.size()) {
                 return false;
             }
             steps[c][sb] = index == 0 ? 0 : q.steps[index - 1];
+        }
+        if (sb >= bound) {
+            steps[1][sb] = steps[0][sb];
         }
     }
     for (std::size_t sb = 0; sb < 32; ++sb) {
@@ -116,7 +125,7 @@ bool read(const std::vector<std::uint8_t>& frame, const mp2::Header& h, Side& ou
         }
     }
     for (std::size_t sb = 0; sb < 32; ++sb) {
-        for (unsigned c = 0; c < channels; ++c) {
+        for (unsigned c = 0; c < (sb < bound ? channels : 1U); ++c) {
             if (steps[c][sb] != 0) {
                 r.at += mp2::detail::sample_bits(steps[c][sb]);
             }
@@ -176,7 +185,9 @@ int test_refusals() {
     CHECK(!encoder.encode(pcm.data(), {}, out).empty());
     CHECK(!encoder.configure({48000, 80, mp2::Mode::Stereo}).empty());
     CHECK(!encoder.configure({32000, 64, mp2::Mode::Stereo}).empty());
-    CHECK(!encoder.configure({48000, 128, mp2::Mode::JointStereo}).empty());
+    CHECK(!encoder.configure({48000, 80, mp2::Mode::DualChannel}).empty());
+    CHECK(encoder.configure({48000, 128, mp2::Mode::JointStereo}).empty());
+    CHECK(encoder.configure({48000, 128, mp2::Mode::DualChannel}).empty());
     CHECK(encoder.configure({48000, 32, mp2::Mode::SingleChannel}).empty());
     CHECK(!encoder.encode(pcm.data(), std::vector<std::uint8_t>(95), out).empty());
     CHECK(encoder.encode(pcm.data(), {}, out).empty());
@@ -220,5 +231,12 @@ int main() {
         CHECK(test_frames(24000, bitrate, mp2::Mode::Stereo) == 0);
         CHECK(test_frames(24000, bitrate, mp2::Mode::SingleChannel) == 0);
     }
+    // Joint stereo: plain stereo frames where the bits are enough, intensity stereo from a bound where they are not. Dual
+    // channel: two channels of their own.
+    for (const unsigned bitrate : {64U, 96U, 128U, 192U}) {
+        CHECK(test_frames(48000, bitrate, mp2::Mode::JointStereo) == 0);
+        CHECK(test_frames(48000, bitrate, mp2::Mode::DualChannel) == 0);
+    }
+    CHECK(test_frames(24000, 64, mp2::Mode::JointStereo) == 0);
     return 0;
 }

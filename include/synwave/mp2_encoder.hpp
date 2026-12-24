@@ -22,10 +22,12 @@
 namespace synwave::encoder::mp2 {
 
 // SYNWAVE's own MPEG Layer II encoder for classic DAB audio, written from ETSI TS 103 466: 48 kHz, or 24 kHz (from 48 kHz
-// input, halved here), one channel or stereo, every bit rate of dab_mp2.hpp. A DAB audio frame has the CRC of the side
+// input, halved here), single channel, stereo, joint (intensity) stereo or dual channel, every bit rate of dab_mp2.hpp. A DAB audio frame has the CRC of the side
 // information, the scale factor CRC of the frame that follows it (so a frame leaves one frame after its audio came in) and
 // the programme associated data at its end. The allocation of the bits uses a simple masking model of our own, not one of
-// the models of the standards; there is no joint (intensity) stereo. Nothing here has been judged by listening.
+// the models of the standards. In joint stereo, the frames that cannot hide all the noise send the subbands from a bound up
+// as one signal with a level for each side; the other frames stay plain stereo. In dual channel the two channels are two
+// programmes and only share the bytes of the frame. Nothing here has been judged by listening.
 
 namespace detail {
 
@@ -262,6 +264,7 @@ struct Frame {
     std::array<std::array<unsigned, kSubbands>, 2> scfsi{};
     std::array<std::array<std::array<unsigned, 3>, kSubbands>, 2> scf{};  // the index used by each third
     std::vector<std::uint8_t> pad;                                        // X-PAD, then F-PAD
+    std::size_t bound = kSubbands;  // from here up one set of samples (joint stereo), held normalised in channel 0
 };
 
 // The scale factors that the frame sends for one subband, in their order.
@@ -298,12 +301,9 @@ inline unsigned select(std::array<unsigned, 3>& scf) {
 
 class Encoder {
 public:
-    // `h.mode` is stereo or single channel. An empty string on success.
+    // An empty string on success.
     std::string configure(const Header& h) {
         std::string problem = validate(h);
-        if (problem.empty() && h.mode != Mode::Stereo && h.mode != Mode::SingleChannel) {
-            problem = "the Layer II encoder codes stereo or a single channel";
-        }
         if (!problem.empty()) {
             return problem;
         }
@@ -337,7 +337,7 @@ public:
         const std::size_t xpad = pad.size() > 2 ? pad.size() - 2 : 0;
         std::size_t allocation_bits = 0;
         for (const detail::Quantisers& q : table_) {
-            allocation_bits += q.bits * channels_;
+            allocation_bits += static_cast<std::size_t>(q.bits) * channels_;
         }
         if ((48 + allocation_bits + 7) / 8 + xpad + crc_words_ + 2 > size || (!pad.empty() && pad.size() < 2)) {
             return "the PAD does not fit in the Layer II frame";
@@ -345,7 +345,12 @@ public:
         auto next = std::make_unique<detail::Frame>();
         next->pad = pad;
         analyse(pcm, *next);
-        allocate(*next, size * 8 - 48 - (xpad + crc_words_ + 2) * 8 - allocation_bits);
+        const std::size_t room = size * 8 - 48 - (xpad + crc_words_ + 2) * 8;
+        if (header_.mode != Mode::JointStereo) {
+            allocate(*next, room - allocation_bits);
+        } else {
+            join_and_allocate(*next, room);
+        }
         write(*held_, *next, out);
         held_ = std::move(next);
         return std::string();
@@ -375,8 +380,59 @@ private:
         }
     }
 
-    // Gives bits, one quantiser step up at a time, to the subband whose noise stands highest over its mask.
-    void allocate(detail::Frame& f, std::size_t free_bits) {
+    // Plain stereo when that hides all the noise; else intensity stereo from the highest bound that does, or from subband 4.
+    void join_and_allocate(detail::Frame& f, std::size_t room) {
+        const detail::Frame whole = f;
+        for (const std::size_t bound : {detail::kSubbands, std::size_t{16}, std::size_t{12}, std::size_t{8}, std::size_t{4}}) {
+            f = whole;
+            std::size_t allocation_bits = 0;
+            for (std::size_t sb = 0; sb < detail::kSubbands; ++sb) {
+                allocation_bits += static_cast<std::size_t>(table_[sb].bits) * (sb < bound ? 2U : 1U);
+            }
+            f.bound = bound;
+            if (allocate(f, room - allocation_bits) <= 0.0 || bound == 4) {
+                return;
+            }
+        }
+    }
+
+    // The sum of the two sides (their difference where they are opposite) as one normalised signal from the bound up, and for
+    // each side the scale factors that give it back its level.
+    void join(detail::Frame& f, std::array<std::array<std::array<unsigned, 3>, detail::kSubbands>, 2>& scf) const {
+        for (std::size_t sb = f.bound; sb < detail::kSubbands; ++sb) {
+            for (unsigned part = 0; part < 3; ++part) {
+                double left = 0.0;
+                double right = 0.0;
+                double cross = 0.0;
+                for (std::size_t n = 12 * part; n < 12 * part + 12; ++n) {
+                    left += f.samples[0][sb][n] * f.samples[0][sb][n];
+                    right += f.samples[1][sb][n] * f.samples[1][sb][n];
+                    cross += f.samples[0][sb][n] * f.samples[1][sb][n];
+                }
+                const double sign = cross < 0.0 ? -1.0 : 1.0;
+                std::array<double, 12> sum{};
+                double peak = 1e-12;
+                double energy = 1e-24;
+                for (std::size_t n = 0; n < 12; ++n) {
+                    sum[n] = 0.5 * (f.samples[0][sb][12 * part + n] + sign * f.samples[1][sb][12 * part + n]);
+                    peak = std::max(peak, std::abs(sum[n]));
+                    energy += sum[n] * sum[n];
+                }
+                for (std::size_t n = 0; n < 12; ++n) {
+                    f.samples[0][sb][12 * part + n] = sum[n] / peak;
+                }
+                for (unsigned c = 0; c < 2; ++c) {
+                    const double level = peak * std::sqrt((c == 0 ? left : right) / energy);
+                    const double index = level > 0.0 ? std::floor(3.0 * std::log2(2.0 / level) + 0.5) : 62.0;
+                    scf[c][sb][part] = static_cast<unsigned>(std::clamp(index, 0.0, 62.0));
+                }
+            }
+        }
+    }
+
+    // Gives bits, one quantiser step up at a time, to the subband whose noise stands highest over its mask. Returns how far
+    // over its mask the noise of the worst subband stays, in dB.
+    double allocate(detail::Frame& f, std::size_t free_bits) {
         std::array<std::array<double, detail::kSubbands>, 2> needed{};
         std::array<std::array<std::array<unsigned, 3>, detail::kSubbands>, 2> scf{};
         std::array<std::array<unsigned, detail::kSubbands>, 2> select{};
@@ -397,6 +453,17 @@ private:
             }
             needed[c] = detail::signal_to_mask(peak, header_.sample_rate_hz / 64.0);
         }
+        if (f.bound < detail::kSubbands) {
+            join(f, scf);
+            for (std::size_t sb = f.bound; sb < detail::kSubbands; ++sb) {
+                for (unsigned c = 0; c < 2; ++c) {
+                    select[c][sb] = detail::select(scf[c][sb]);
+                }
+                open[0][sb] = open[0][sb] || open[1][sb];
+                open[1][sb] = false;  // one allocation: channel 0 speaks for both
+                needed[0][sb] = std::max(needed[0][sb], needed[1][sb]);
+            }
+        }
         for (;;) {
             double worst = -1e9;
             int channel = -1;
@@ -414,7 +481,14 @@ private:
                         continue;
                     }
                     std::size_t more = detail::sample_bits(table_[sb].steps[at]);
-                    more = at == 0 ? more + 2 + 6 * detail::sent(scf[c][sb], select[c][sb]).size() : more - detail::sample_bits(now);
+                    if (at != 0) {
+                        more -= detail::sample_bits(now);
+                    } else {  // the scale factors of the side, or of both where they share the samples
+                        more += 2 + 6 * detail::sent(scf[c][sb], select[c][sb]).size();
+                        if (sb >= f.bound) {
+                            more += 2 + 6 * detail::sent(scf[1][sb], select[1][sb]).size();
+                        }
+                    }
                     if (more <= free_bits) {
                         worst = short_of;
                         channel = static_cast<int>(c);
@@ -429,10 +503,25 @@ private:
             const auto c = static_cast<std::size_t>(channel);
             f.steps[c][band] = table_[band].steps[f.allocation[c][band]];
             ++f.allocation[c][band];
+            if (band >= f.bound) {
+                f.steps[1][band] = f.steps[0][band];
+                f.allocation[1][band] = f.allocation[0][band];
+            }
             free_bits -= cost;
         }
         f.scf = scf;
         f.scfsi = select;
+        double worst = -1e9;
+        for (unsigned c = 0; c < channels_; ++c) {
+            for (std::size_t sb = 0; sb < detail::kSubbands; ++sb) {
+                if (open[c][sb]) {
+                    const unsigned at = f.allocation[c][sb];
+                    const double now = at == 0 ? 0.0 : 20.0 * std::log10(static_cast<double>(table_[sb].steps[at - 1])) + 1.5;
+                    worst = std::max(worst, needed[c][sb] - now);
+                }
+            }
+        }
+        return worst;
     }
 
     // The scale factor CRC words of a frame: the three most significant bits of the scale factors it sends, by groups.
@@ -458,10 +547,13 @@ private:
 
     void write(const detail::Frame& f, const detail::Frame& next, std::vector<std::uint8_t>& out) const {
         const std::uint8_t third = static_cast<std::uint8_t>(bitrate_index(header_.sample_rate_hz, header_.bitrate_kbps) << 4 | 0x04);
-        const std::uint8_t fourth = static_cast<std::uint8_t>(static_cast<unsigned>(header_.mode) << 6);
+        // A joint stereo frame without a bound is plain stereo; else the mode extension says the bound.
+        const Mode mode = header_.mode == Mode::JointStereo && f.bound == detail::kSubbands ? Mode::Stereo : header_.mode;
+        const unsigned extension = mode == Mode::JointStereo ? static_cast<unsigned>(f.bound / 4 - 1) : 0U;
+        const std::uint8_t fourth = static_cast<std::uint8_t>(static_cast<unsigned>(mode) << 6 | extension << 4);
         std::vector<bool> side;
         for (std::size_t sb = 0; sb < detail::kSubbands; ++sb) {
-            for (unsigned c = 0; c < channels_; ++c) {
+            for (unsigned c = 0; c < (sb < f.bound ? channels_ : 1U); ++c) {
                 detail::push_bits(side, f.allocation[c][sb], table_[sb].bits);
             }
         }
@@ -497,12 +589,12 @@ private:
         }
         for (std::size_t gr = 0; gr < detail::kGranules; ++gr) {
             for (std::size_t sb = 0; sb < detail::kSubbands; ++sb) {
-                for (unsigned c = 0; c < channels_; ++c) {
+                for (unsigned c = 0; c < (sb < f.bound ? channels_ : 1U); ++c) {
                     const unsigned steps = f.steps[c][sb];
                     if (steps == 0) {
                         continue;
                     }
-                    const double scale = detail::scale_factor(f.scf[c][sb][gr / 4]);
+                    const double scale = sb < f.bound ? detail::scale_factor(f.scf[c][sb][gr / 4]) : 1.0;
                     std::array<unsigned, 3> q{};
                     for (std::size_t s = 0; s < 3; ++s) {
                         q[s] = detail::quantise(f.samples[c][sb][3 * gr + s] / scale, steps);

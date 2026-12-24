@@ -145,12 +145,12 @@ int main() {
         CHECK(decode_audio(mono16, nullptr, 0, out));
         CHECK(!decode_audio(mono16, nullptr, 2, out));
 
-        // Channel counts outside 1 and 2 are refused, also with no bytes (and without dividing by a zero frame size).
+        // Channel counts outside 1 to 8 are refused, also with no bytes (and without dividing by a zero frame size).
         AudioFormat none;
         none.channels = 0;
         CHECK(!decode_audio(none, nullptr, 0, out));
         AudioFormat three;
-        three.channels = 3;
+        three.channels = 9;
         CHECK(!decode_audio(three, nullptr, 0, out));
         CHECK(!decode_audio(three, bytes.data(), 6, out));
     }

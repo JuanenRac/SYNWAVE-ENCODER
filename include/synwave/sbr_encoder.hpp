@@ -69,10 +69,12 @@ inline std::vector<long> widths(long from, long to, long count) {
 
 }  // namespace detail
 
-inline Bands bands(const Header& header) {
-    constexpr std::array<int, 16> offset = {-4, -2, -1, 0, 1, 2, 3, 4, 5, 6, 7, 9, 11, 13, 16, 20};
-    constexpr long kStartMin = 11;  // 4000 * 128 / 48000
-    constexpr long kStopMin = 21;   // 8000 * 128 / 48000
+inline Bands bands(const Header& header, unsigned rate = 48000) {
+    constexpr std::array<int, 16> offset48 = {-4, -2, -1, 0, 1, 2, 3, 4, 5, 6, 7, 9, 11, 13, 16, 20};
+    constexpr std::array<int, 16> offset32 = {-6, -4, -2, -1, 0, 1, 2, 3, 4, 5, 6, 7, 9, 11, 13, 16};
+    const std::array<int, 16>& offset = rate == 32000 ? offset32 : offset48;
+    const long kStartMin = rate == 32000 ? 16 : 11;  // 4000 * 128 / rate
+    const long kStopMin = rate == 32000 ? 32 : 21;   // 8000 * 128 / rate
     const long k0 = kStartMin + offset[header.start_freq & 15U];
     std::vector<long> stops = detail::widths(kStopMin, 64, 13);
     std::sort(stops.begin(), stops.end());
@@ -126,8 +128,11 @@ inline Bands bands(const Header& header) {
 // The range of the high band for a bit rate: a lower crossover and a narrower top when there are few bytes. A decoder leaves
 // the top empty when the last copy of the low band would be under three subbands wide, so these five were checked with one
 // (tools/sbr_check.py): each is filled to its top.
-inline Header header_for(unsigned channels, unsigned bitrate_kbps) {
+inline Header header_for(unsigned channels, unsigned bitrate_kbps, unsigned rate = 48000, bool improved = true) {
     const unsigned each = bitrate_kbps / std::max(channels, 1U);
+    if (rate == 32000) {
+        return each >= 32 ? Header{10, 9} : each >= 20 ? Header{8, 8} : Header{6, 7};
+    }
     if (each >= 40) {
         return {12, 10};  // 8.25 kHz
     }
@@ -135,7 +140,7 @@ inline Header header_for(unsigned channels, unsigned bitrate_kbps) {
         return {11, 8};  // 7.5 kHz
     }
     if (each >= 24) {
-        return {10, 9};  // 6.75 kHz
+        return improved ? Header{8, 9} : Header{10, 9};  // 6 or 6.75 kHz: the second model hands more to SBR
     }
     if (each >= 16) {
         return {9, 8};  // 6.4 kHz
@@ -144,7 +149,7 @@ inline Header header_for(unsigned channels, unsigned bitrate_kbps) {
 }
 
 // The crossover in Hz: the top of the audio of the core.
-inline double crossover_hz(const Header& header) { return 375.0 * bands(header).high.front(); }
+inline double crossover_hz(const Header& header, unsigned rate = 48000) { return rate / 128.0 * bands(header, rate).high.front(); }
 
 // Half band low-pass and the 2:1 down-sampler of the core: 1920 samples at 48 kHz to 960 at 24 kHz. Passes 11 kHz, stops
 // above 13 kHz; the crossover of the core is below that.
@@ -559,8 +564,8 @@ inline aac::BitWriter fill_element(const Header& header, const std::vector<Chann
 // Everything of SBR for a stream: the down-mix to the core rate and the data of the high band, frame by frame.
 class Encoder {
 public:
-    Encoder(unsigned channels, unsigned bitrate_kbps)
-        : channels_(channels), header_(header_for(channels, bitrate_kbps)), bands_(bands(header_)), analysers_(channels),
+    Encoder(unsigned channels, unsigned bitrate_kbps, unsigned rate = 48000, bool improved = true)
+        : channels_(channels), header_(header_for(channels, bitrate_kbps, rate, improved)), bands_(bands(header_, rate)), analysers_(channels),
           down_(channels) {}
 
     const Header& header() const { return header_; }

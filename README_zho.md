@@ -45,7 +45,7 @@ GPL-3.0-or-later - see LICENSE
 | 技术栈 | C++20 |
 | 目标环境 | 计算模块上的 Linux |
 | 许可证 | GPL-3.0-or-later |
-| 测试 | 34 (`ctest`) |
+| 测试 | 37 (`ctest`) |
 
 ## 📡 项目简介
 
@@ -102,13 +102,25 @@ SYNWAVE 是一个数字 FM（87-108 MHz）与 DAB（174-230 MHz）发射机/激�
 
 `include/synwave/stream_input.hpp` 为服务提供音频：循环播放的文件、TCP 上的原始 PCM、L16 或 L24 的 RTP、由 SDP 文件描述的 AES67、经 ALSA 的声卡（含 USB）、Icecast 风格的 HTTP 流，或用户自己的程序。自带时钟的信号源会重采样到服务的时钟，并报告 VU 表（峰值、RMS、峰值保持、削波）与静音；不包含任何压缩音频解码器。通过 TCP 或 UDP 的 EDI 向复用器供数，可选 PFT 与 Reed-Solomon。动态标签可在曲名与电台消息之间轮换，幻灯片来自受监视的文件夹。详见 `docs/RUNNING.md`。
 
+### 声道模式：支持矩阵
+
+| 模式 | AAC LC / HE-AAC（DAB+） | HE-AAC v2（DAB+） | Layer II（DAB） |
+|---|---|---|---|
+| `mono` | 支持 | 不支持 | 支持 |
+| `stereo` | 支持 | 不支持 | 支持 |
+| `joint_stereo` | 支持 | 不支持 | 支持 |
+| `dual_mono` | 不支持 | 不支持 | 支持 |
+| `parametric_stereo` | 不支持 | 支持 | 不支持 |
+
+用 `channel_mode` 选择模式（默认 `auto`）；无法编码的组合会被拒绝并说明原因。DAB+ 支持每秒 48000 或 32000 个采样，Layer II 支持 48000 或 24000。3 至 8 声道的输入可缩混为立体声（默认关闭）。未实现 MPEG Surround。`docs/SUPPORT_MATRIX.md` 列出全部比特率，每一项都用他方解码器解码验证。
+
 ## 🔧 当前内容
 
-- 音频输入：交错的 PCM（16 位、24 位、32 位浮点；单声道或立体声）转换为浮点数，允许的采样率来自配置文本。
+- 音频输入：交错的 PCM（16 位、24 位、32 位浮点；1 至 8 声道）转换为浮点数，允许的采样率来自配置文本。
 - FM 路径：50 us（默认）或 75 us 预加重，或不加重，工作在 96 kHz 及以上；其他采样率的音频需先重采样。
-- DAB+：由复用集、业务、组件和动态标签文本构成的数据模型，带校验和文本读取器；可将已编码的访问单元封装为音频超帧，并以节目相关数据发送带 DL Plus 标记的动态标签。音频以 AAC LC 编码，HE-AAC（SBR）为可选项，默认关闭；无参数立体声。
+- DAB+：由复用集、业务、组件和动态标签文本构成的数据模型，带校验和文本读取器；可将已编码的访问单元封装为音频超帧，并以节目相关数据发送带 DL Plus 标记的动态标签。音频编码支持 AAC LC、HE-AAC 和 HE-AAC v2，以及用于传统 DAB 的 MPEG Layer II。
 - 一个用于 FM 的多段音频处理器（输入 48 kHz，输出 192 kHz），以库的形式提供，用合成信号试过。
-- 自研的 AAC LC 编码器为 DAB+ 编码音频（服务中使用 `source = aac`，48 kHz）。AAC LC 适用于立体声约 96 kbit/s 及以上，HE-AAC（SBR，默认关闭）适用于约 32 至 80 kbit/s；尚无参数立体声；仅用软件解码器验证过，未经试听或接收机验证。AAC 可能需要专利许可（`docs/CODEC_STAGES.md`）。
+- 自研的 AAC LC 编码器为 DAB+ 编码音频（服务中使用 `source = aac`，48 kHz）。AAC LC 适用于立体声约 96 kbit/s 及以上，HE-AAC（SBR，默认关闭，48 kbit/s 及以下总是使用）适用于约 32 至 80 kbit/s，HE-AAC v2（参数立体声，默认关闭）适用于约 24 至 48 kbit/s；仅用软件解码器验证过，未经试听或接收机验证。AAC 可能需要专利许可（`docs/CODEC_STAGES.md`）。
 - 一个服务程序运行两条通路：DAB+ 超帧（静音或来自用户选择的外部编码器），带动态标签和幻灯片，输出到文件或经 TCP 发送 EDI。
 - `synwave-dabframes` 把访问单元文件当作不透明字节打包成供 SYNWAVE-MUX 使用的 DAB+ 超帧并进行检查；另有传统 DAB 音频（MPEG Layer II）的帧层。两者都不编码音频。它还可以把动态标签和 MOT 幻灯片放入这些超帧（尚未用接收机验证）。
 

@@ -33,7 +33,7 @@ constexpr const char* kUsage =
     "  check      --bitrate K --in FILE [--out UNITS]        check super frames, give the access units back\n"
     "  mp2-test   --bitrate K --frames N --out FILE          test Layer II frames (not audio)\n"
     "  mp2-check  --bitrate K --in FILE                      check the headers of Layer II frames\n"
-    "DAB+ settings: --rate 48|32 (kHz), --sbr on|off, --mono, --ps. Layer II: --rate 48|24, --mono.\n"
+    "DAB+ settings: --rate 48|32 (kHz), --sbr on|off (always on at 48 kbit/s and below), --mono, --ps. Layer II: --rate 48|24, --mono.\n"
     "PAD of silence and pack: --pad FILE (settings and label), --metadata FILE (artist and title of what is playing,\n"
     "instead of that label), --slides DIR (JPEG and PNG pictures). pack needs access units that leave room for it.\n";
 
@@ -170,7 +170,11 @@ int main(int argc, char** argv) {
     }
 
     dabplus::AudioParams params;
-    params.sbr = options.count("--sbr") != 0 && options["--sbr"] == "on";
+    // At 48 kbit/s and below DAB+ is always coded with SBR; above, only when asked for.
+    params.sbr = kbps <= dabplus::kSbrAlwaysKbps || (options.count("--sbr") != 0 && options["--sbr"] == "on");
+    if (params.sbr && options.count("--sbr") != 0 && options["--sbr"] == "off") {
+        return fail("--sbr off is not possible at 48 kbit/s and below");
+    }
     params.dac_48k = rate == "48";
     params.stereo = !mono;
     params.ps = ps;

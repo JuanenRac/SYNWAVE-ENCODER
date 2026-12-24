@@ -39,7 +39,9 @@ int test_bands() {
     CHECK((wide.low == std::vector<unsigned>{22, 25, 29, 33, 37, 43, 49}));
     CHECK((wide.noise == std::vector<unsigned>{22, 33, 49}));
     CHECK((sbr::bands(sbr::header_for(2, 64)).high == std::vector<unsigned>{20, 21, 23, 25, 27, 29, 31, 33, 35, 38, 41}));
-    CHECK((sbr::bands(sbr::header_for(2, 48)).high ==
+    // The second model starts the high band lower at these rates; the first one as before.
+    CHECK(sbr::crossover_hz(sbr::header_for(2, 48)) < sbr::crossover_hz(sbr::header_for(2, 48, 48000, false)));
+    CHECK((sbr::bands(sbr::header_for(2, 48, 48000, false)).high ==
            std::vector<unsigned>{18, 19, 20, 21, 23, 25, 27, 29, 31, 33, 36, 40, 45}));
     CHECK((sbr::bands(sbr::header_for(2, 32)).high ==
            std::vector<unsigned>{17, 18, 19, 20, 22, 24, 26, 28, 30, 32, 34, 37, 41}));
@@ -139,8 +141,8 @@ int test_fill_element() {
 
 int test_super_frames() {
     aac::SuperFrameEncoder encoder;
-    CHECK(!encoder.configure(32000, true, 48, true).empty());
-    CHECK(!encoder.configure(48000, true, 16, true).empty());
+    CHECK(encoder.configure(32000, true, 48, true).empty() && !encoder.params().dac_48k);
+    CHECK(encoder.configure(48000, true, 16, true).empty());  // the lowest stereo rate that fits
     CHECK(!encoder.configure(48000, true, 8, true).empty());
     for (const unsigned bitrate : {24U, 32U, 48U, 64U, 96U}) {
         for (const bool stereo : {false, true}) {
@@ -173,7 +175,8 @@ int test_super_frames() {
         CHECK(dabplus::read_super_frame(frame, bitrate, read).empty());
         CHECK(read.params.sbr);
     }
-    CHECK(!encoder.configure(32000, true, 48, false).empty());  // SBR takes 48000
+    CHECK(encoder.configure(32000, true, 48, false).empty() && encoder.params().sbr);  // at 32000 too
+    CHECK(!encoder.configure(44100, true, 48, false).empty());
     CHECK(encoder.configure(48000, true, 56, false).empty() && !encoder.params().sbr);
     CHECK(encoder.configure(48000, true, 128).empty());
     CHECK(!encoder.params().sbr && encoder.samples() == 5760);

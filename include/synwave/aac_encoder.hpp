@@ -42,6 +42,11 @@ inline constexpr std::array<std::uint16_t, 47> kLongBands24 = {
     0,   4,   8,   12,  16,  20,  24,  28,  32,  36,  40,  44,  52,  60,  68,  76,  84,  92,  100, 108, 116, 124, 136, 148,
     160, 172, 188, 204, 220, 240, 260, 284, 308, 336, 364, 396, 432, 468, 508, 552, 600, 652, 704, 768, 832, 896, 960};
 inline constexpr std::array<std::uint16_t, 16> kShortBands24 = {0, 4, 8, 12, 16, 20, 24, 28, 36, 44, 52, 64, 76, 92, 108, 120};
+// And at 16 kHz, the core under spectral band replication of a 32 kHz programme.
+inline constexpr std::array<std::uint16_t, 43> kLongBands16 = {
+    0,   8,   16,  24,  32,  40,  48,  56,  64,  72,  80,  88,  100, 112, 124, 136, 148, 160, 172, 184, 196, 212,
+    228, 244, 260, 280, 300, 320, 344, 368, 396, 424, 456, 492, 532, 572, 616, 664, 716, 772, 832, 896, 960};
+inline constexpr std::array<std::uint16_t, 16> kShortBands16 = {0, 4, 8, 12, 16, 20, 24, 28, 32, 40, 48, 60, 72, 88, 108, 120};
 
 namespace detail {
 
@@ -136,6 +141,7 @@ struct Channel {
     std::vector<double> x;      // spectrum in bit stream order
     std::vector<double> power;  // |x| to the power 3/4
     std::vector<double> mask;   // allowed noise of each band before the common offset
+    bool match_energy = true;   // nudge each scale factor so that the decoded band has the energy of the source
 };
 
 inline double quantise_band(const Channel& c, std::size_t from, std::size_t to, int sf, int* q) {
@@ -193,6 +199,24 @@ inline Quantised quantise_channel(const Channel& c, const Layout& layout, double
             sf = std::clamp(sf, previous - 60, previous + 60);
         }
         quantise_band(c, from, to, sf, out.q.data());
+        if (c.match_energy) {
+            // Coarse steps leave a band louder or quieter than it was: the same values with a scale factor up to three
+            // steps (of 1.5 dB each) away give it back its energy.
+            const double step = std::pow(2.0, 0.25 * (sf - kScaleFactorOffset));
+            double decoded = 0.0;
+            for (std::size_t i = from; i < to; ++i) {
+                const double m = std::abs(out.q[i]);
+                const double v = m * std::cbrt(m) * step;
+                decoded += v * v;
+            }
+            if (decoded > 0.0) {
+                sf += static_cast<int>(std::clamp(std::round(2.0 * std::log2(energy / decoded)), -3.0, 3.0));
+                sf = std::clamp(sf, 0, 255);
+                if (previous >= 0) {
+                    sf = std::clamp(sf, previous - 60, previous + 60);
+                }
+            }
+        }
         bool any = false;
         for (std::size_t i = from; i < to; ++i) {
             any = any || out.q[i] != 0;
@@ -313,10 +337,12 @@ struct Settings {
     unsigned bitrate_kbps = 128;   // of the sub-channel or of the access units; sets the audio bandwidth
     bool sbr_core = false;         // the core under spectral band replication: 24000, up to cutoff_hz
     double cutoff_hz = 0.0;        // of the core under spectral band replication
+    bool mid_side = true;          // sum and difference coding of two channels where it is cheaper
+    bool improved = true;          // the second psychoacoustic model; false: the first one, as before
 };
 
 inline std::string validate(const Settings& s) {
-    if (s.sbr_core ? s.sample_rate != 24000 : s.sample_rate != 48000 && s.sample_rate != 32000) {
+    if (s.sbr_core ? s.sample_rate != 24000 && s.sample_rate != 16000 : s.sample_rate != 48000 && s.sample_rate != 32000) {
         return "the AAC encoder takes 48000 or 32000 samples per second";
     }
     if (s.channels < 1 || s.channels > 2) {
@@ -376,9 +402,10 @@ public:
         const std::size_t bands = out.layout.start.size() - 1;
         for (unsigned c = 0; c < channels; ++c) {
             out.channel[c].mask = mask_of(out.channel[c].x, out.layout, c);
+            out.channel[c].match_energy = settings_.improved;
         }
         out.mid_side.assign(bands, false);
-        if (channels == 2) {
+        if (channels == 2 && settings_.mid_side) {
             join(out);
         }
         for (unsigned c = 0; c < channels; ++c) {
@@ -441,8 +468,7 @@ private:
         const double lines = out.short_windows ? kShortSamples : kFrameSamples;
         const double limit = std::min(cutoff_hz_ / (settings_.sample_rate / 2.0), 1.0) * lines;
         const std::uint16_t* bands = band_limits(out.short_windows);
-        const std::size_t count = settings_.sbr_core ? (out.short_windows ? kShortBands24.size() : kLongBands24.size()) - 1
-                                                     : (out.short_windows ? kShortBands.size() : kLongBands.size()) - 1;
+        const std::size_t count = band_count(out.short_windows);
         while (out.max_sfb < count && bands[out.max_sfb] < limit) {
             ++out.max_sfb;
         }
@@ -458,7 +484,20 @@ private:
         return out;
     }
 
+    std::size_t band_count(bool short_windows) const {
+        if (settings_.sbr_core && settings_.sample_rate == 16000) {
+            return (short_windows ? kShortBands16.size() : kLongBands16.size()) - 1;
+        }
+        if (settings_.sbr_core) {
+            return (short_windows ? kShortBands24.size() : kLongBands24.size()) - 1;
+        }
+        return (short_windows ? kShortBands.size() : kLongBands.size()) - 1;
+    }
+
     const std::uint16_t* band_limits(bool short_windows) const {
+        if (settings_.sbr_core && settings_.sample_rate == 16000) {
+            return short_windows ? kShortBands16.data() : kLongBands16.data();
+        }
         if (settings_.sbr_core) {
             return short_windows ? kShortBands24.data() : kLongBands24.data();
         }
@@ -521,7 +560,9 @@ private:
                 double spread = 0.0;
                 for (std::size_t other = 0; other < per_group; ++other) {
                     const double distance = z[sfb] - z[other];
-                    const double db = distance >= 0 ? 15.0 * distance : -30.0 * distance;
+                    // How fast the masking falls towards higher and towards lower frequencies, in dB a Bark.
+                    const double up = settings_.improved ? 6.0 : 15.0;
+                    const double db = distance >= 0 ? up * distance : -30.0 * distance;
                     spread += energy[g * per_group + other] * std::pow(10.0, -db / 10.0);
                 }
                 mask[b] = spread * std::pow(10.0, -offset[b] / 10.0);
@@ -665,22 +706,30 @@ public:
 
     // `sbr` codes HE-AAC: the input stays at 48 kHz, the core runs at 24 kHz. `ps` codes HE-AAC v2: the input stays stereo and
     // the core and SBR code one channel. At dabplus::kSbrAlwaysKbps and below SBR is used even when `sbr` is false.
-    std::string configure(unsigned sample_rate, bool stereo, unsigned bitrate_kbps, bool sbr = false, bool ps = false) {
+    // `mid_side` false keeps the two sides apart (channel mode stereo); true lets the encoder code sum and difference where
+    // that is cheaper (joint stereo).
+    std::string configure(unsigned sample_rate, bool stereo, unsigned bitrate_kbps, bool sbr = false, bool ps = false,
+                          bool mid_side = true, bool improved = true) {
         sbr = sbr || bitrate_kbps <= dabplus::kSbrAlwaysKbps;
         if (ps && (!sbr || !stereo)) {
             return "parametric stereo needs SBR and a stereo input";
         }
+        if (ps && bitrate_kbps < 16) {
+            return "the bit rate is too low for parametric stereo (16 kbit/s or more)";
+        }
         Settings settings{sample_rate, stereo && !ps ? 2U : 1U, bitrate_kbps};
         std::unique_ptr<sbr::Encoder> high;
         if (sbr) {
-            if (sample_rate != 48000) {
-                return "SBR takes 48000 samples per second (at 48 kbit/s and below it is always used)";
+            if (sample_rate != 48000 && sample_rate != 32000) {
+                return "SBR takes 48000 or 32000 samples per second";
             }
-            high = std::make_unique<sbr::Encoder>(settings.channels, bitrate_kbps);
-            settings.sample_rate = 24000;
+            high = std::make_unique<sbr::Encoder>(settings.channels, bitrate_kbps, sample_rate, improved);
+            settings.sample_rate = sample_rate / 2;
             settings.sbr_core = true;
-            settings.cutoff_hz = sbr::crossover_hz(high->header());
+            settings.cutoff_hz = sbr::crossover_hz(high->header(), sample_rate);
         }
+        settings.mid_side = mid_side;
+        settings.improved = improved;
         std::string problem = validate(settings);
         if (!problem.empty()) {
             return problem;
@@ -691,7 +740,7 @@ public:
         params_.stereo = stereo && !ps;
         params_.ps = ps;
         channels_ = stereo ? 2 : 1;
-        const std::size_t least = sbr ? 48U * settings.channels : 16U;
+        const std::size_t least = sbr ? 24U * settings.channels : 16U;  // bytes of one access unit
         if (dabplus::au_payload_bytes(params_, bitrate_kbps) < least * dabplus::access_units(params_)) {
             return sbr ? "the bit rate is too low for HE-AAC" : "the bit rate is too low for AAC without SBR";
         }

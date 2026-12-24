@@ -45,7 +45,7 @@ GPL-3.0-or-later - see LICENSE
 | Tecnología | C++20 |
 | Destino | Linux en el módulo de cómputo |
 | Licencia | GPL-3.0-or-later |
-| Pruebas | 34 (`ctest`) |
+| Pruebas | 37 (`ctest`) |
 
 ## 📡 Qué es
 
@@ -102,13 +102,25 @@ Sin hacer: más de un subcampo de datos por campo y la señalización de la apli
 
 `include/synwave/stream_input.hpp` da el audio al servicio: un fichero en bucle, PCM sin comprimir por TCP, RTP con L16 o L24, AES67 descrito por un fichero SDP, una tarjeta de sonido (también USB) por ALSA, un flujo HTTP de tipo Icecast o un programa del usuario. Una fuente con reloj propio se remuestrea al del servicio, se informan los vúmetros (pico, RMS, pico retenido, saturación) y el silencio, y no se incluye ningún decodificador de audio comprimido. El multiplexor se alimenta con EDI por TCP o UDP, con PFT y Reed-Solomon si se quiere. La etiqueta dinámica puede alternar el título con mensajes de la emisora y las diapositivas salen de una carpeta vigilada. Los detalles están en `docs/RUNNING.md`.
 
+### Modos de canal: matriz de soporte
+
+| Modo | AAC LC / HE-AAC (DAB+) | HE-AAC v2 (DAB+) | Layer II (DAB) |
+|---|---|---|---|
+| `mono` | sí | no | sí |
+| `stereo` | sí | no | sí |
+| `joint_stereo` | sí | no | sí |
+| `dual_mono` | no | no | sí |
+| `parametric_stereo` | no | sí | no |
+
+`channel_mode` elige el modo (`auto` por defecto); una combinación que no se puede codificar se rechaza con su motivo. DAB+ admite 48000 o 32000 muestras por segundo, y Layer II 48000 o 24000. Las entradas de 3 a 8 canales se pueden mezclar a estéreo (desactivado por defecto). MPEG Surround no está implementado. `docs/SUPPORT_MATRIX.md` recoge cada tasa de bits, decodificada con un decodificador que no es nuestro.
+
 ## 🔧 Qué hay hoy
 
-- Entrada de audio: PCM entrelazado (16 bits, 24 bits, 32 bits en coma flotante; mono o estéreo) convertido a flotantes, con las frecuencias de muestreo admitidas tomadas de un texto de configuración.
+- Entrada de audio: PCM entrelazado (16 bits, 24 bits, 32 bits en coma flotante; de 1 a 8 canales) convertido a flotantes, con las frecuencias de muestreo admitidas tomadas de un texto de configuración.
 - Camino FM: preénfasis de 50 us (por defecto) o 75 us, o ninguno, que trabaja a 96 kHz o más; el audio con otra frecuencia debe remuestrearse antes.
-- DAB+: un modelo de datos de múltiplex, servicios, componentes y texto de etiqueta dinámica, con validación y lector de texto, el empaquetado de unidades de acceso ya codificadas en supertramas de audio y la etiqueta dinámica con marcas DL Plus como datos asociados al programa. Codificación de audio en AAC LC, con HE-AAC (SBR) como opción desactivada por defecto; sin estéreo paramétrico.
+- DAB+: un modelo de datos de múltiplex, servicios, componentes y texto de etiqueta dinámica, con validación y lector de texto, el empaquetado de unidades de acceso ya codificadas en supertramas de audio y la etiqueta dinámica con marcas DL Plus como datos asociados al programa. Codificación de audio en AAC LC, HE-AAC y HE-AAC v2, y en MPEG Layer II para el DAB clásico.
 - Un procesador de audio multibanda para FM (entrada a 48 kHz, salida a 192 kHz), como biblioteca probada con señales sintéticas.
-- Un codificador AAC LC propio codifica el audio para DAB+ (`source = aac` en el servicio, a 48 kHz). El AAC LC está pensado para unos 96 kbit/s o más en estéreo; el HE-AAC (SBR, desactivado por defecto), para unos 32 a 80 kbit/s, y no hay estéreo paramétrico; se ha comprobado con decodificadores por software, no de oído ni con un receptor. AAC puede requerir una licencia de patentes (`docs/CODEC_STAGES.md`).
+- Un codificador AAC LC propio codifica el audio para DAB+ (`source = aac` en el servicio, a 48 kHz). El AAC LC está pensado para unos 96 kbit/s o más en estéreo; el HE-AAC (SBR, desactivado por defecto, usado siempre a 48 kbit/s o menos), para unos 32 a 80 kbit/s, y el HE-AAC v2 (estéreo paramétrico, desactivado por defecto), para unos 24 a 48 kbit/s; se ha comprobado con decodificadores por software, no de oído ni con un receptor. AAC puede requerir una licencia de patentes (`docs/CODEC_STAGES.md`).
 - Un servicio ejecuta las dos vías: supertramas DAB+ con audio en silencio o de un codificador externo elegido por el usuario, con etiqueta dinámica y diapositivas, a un fichero o como EDI por TCP.
 - `synwave-dabframes` empaqueta un fichero de unidades de acceso, tratadas como bytes opacos, en supertramas DAB+ para SYNWAVE-MUX y las comprueba; hay además una capa de tramas para el audio DAB clásico (MPEG Layer II). Ninguno codifica audio. También puede meter la etiqueta dinámica y el pase de diapositivas MOT en esas supertramas (sin probar con un receptor).
 

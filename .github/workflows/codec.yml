@@ -47,6 +47,8 @@ jobs:
         run: /usr/bin/python3 tools/codec_quality.py build/synwave-aacenc --report quality.md && cat quality.md >> "$GITHUB_STEP_SUMMARY"
       - name: Code with SBR, decode and measure
         run: /usr/bin/python3 tools/sbr_check.py build/synwave-aacenc --report sbr.md && cat sbr.md >> "$GITHUB_STEP_SUMMARY"
+      - name: Every codec, channel mode, sample rate and bit rate
+        run: /usr/bin/python3 tools/mode_check.py build/synwave-aacenc build/synwave-mp2enc --report modes.md && cat modes.md >> "$GITHUB_STEP_SUMMARY"
       - name: Parametric stereo, Layer II and the reference encoders
         run: >-
           /usr/bin/python3 tools/compare_references.py build/synwave-aacenc build/synwave-mp2enc --report compare.md
