@@ -24,17 +24,19 @@ namespace synwave::encoder::dabplus {
 constexpr std::string_view kTestUnitMark = "SYNWAVE TEST ACCESS UNIT, NOT AUDIO. ";
 
 // The test access units of `superframes` super frames, of the sizes that fill them exactly. Each starts with the mark (cut where
-// the unit is shorter) and ends with its number, so that it differs from its neighbours. Empty when the settings are not usable.
-inline std::vector<AccessUnit> test_units(const AudioParams& p, unsigned bitrate_kbps, std::size_t superframes) {
+// the unit is shorter) and ends with its number, so that it differs from its neighbours. `room` bytes are left
+// free in each unit, for the programme associated data (pad_source.hpp). Empty when the settings or the room are not usable.
+inline std::vector<AccessUnit> test_units(const AudioParams& p, unsigned bitrate_kbps, std::size_t superframes,
+                                          std::size_t room = 0) {
     std::vector<AccessUnit> out;
     const std::size_t total = au_payload_bytes(p, bitrate_kbps);
-    if (total == 0) {
+    if (total == 0 || room >= total / access_units(p)) {
         return out;
     }
     const unsigned n = access_units(p);
     for (std::size_t f = 0; f < superframes; ++f) {
         for (unsigned i = 0; i < n; ++i) {
-            const std::size_t size = total / n + (i < total % n ? 1 : 0);
+            const std::size_t size = total / n + (i < total % n ? 1 : 0) - room;
             const std::size_t number = out.size();
             AccessUnit au;
             for (std::size_t k = 0; k < size; ++k) {

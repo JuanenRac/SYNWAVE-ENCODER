@@ -1,0 +1,3 @@
+# What is playing, for synwave-dabframes --metadata. Example data.
+artist = Example Artist
+title = Example Title
