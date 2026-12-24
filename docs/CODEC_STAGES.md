@@ -9,15 +9,22 @@ SYNWAVE-ENCODER has two ways to get coded audio: **an AAC LC encoder of its own*
 start, short and stop windows, mid/side stereo per band, a simple masking model and one loop for the six (or four) access
 units of a super frame, so the bytes go where the audio needs them. PAD data goes in front of each access unit.
 
-**It has no spectral band replication (HE-AAC) and no parametric stereo (HE-AAC v2) yet.** Without them it needs higher bit
-rates than a usual DAB+ service: use about 96 kbit/s or more for stereo. It accepts lower rates and narrows the audio
-bandwidth, and it sounds worse there than an HE-AAC encoder does.
+**AAC LC is the default** and wants higher bit rates than a usual DAB+ service: about 96 kbit/s or more for stereo. It
+accepts lower rates and narrows the audio bandwidth.
 
-In the service: `source = aac`, `bitrate_kbps` and `dab_input` (any input of the service, or `fm`). The service takes 48 kHz.
+**HE-AAC (spectral band replication) is there too, off unless asked for.** The core then codes the audio below a crossover
+(6.4 to 8.25 kHz, by the bit rate) at 24 kHz, and `sbr_encoder.hpp` describes the band above it (up to 15.4 to 18.4 kHz):
+one or four envelopes a frame, noise floors and inverse filtering, the two channels apart. It is meant for about 32 to
+80 kbit/s. **There is no parametric stereo (HE-AAC v2)**, no channel coupling, no added sinusoid and no 32 kHz output.
+A super frame whose description of the high band does not fit is sent without it.
+
+In the service: `source = aac`, `bitrate_kbps`, `sbr` (`off` unless set) and `dab_input` (any input of the service, or `fm`).
+The service takes 48 kHz.
 To build without the encoder: `cmake -DSYNWAVE_AAC_ENCODER=OFF`. Offline, from raw 16 bit PCM:
 
 ```sh
 build/synwave-aacenc --bitrate 128 --channels 2 --in audio.raw --out programme.dabp
+build/synwave-aacenc --bitrate 64 --sbr on --channels 2 --in audio.raw --out programme.dabp
 ```
 
 ### How it is checked
@@ -28,12 +35,20 @@ build/synwave-aacenc --bitrate 128 --channels 2 --in audio.raw --out programme.d
 - `tools/codec_quality.py` codes generated signals (tones, a sweep, pink noise, clicks, a voice-like tone), decodes them with
   FFmpeg and measures signal to noise ratio, segmental SNR and a weighted noise-to-mask figure. The table is in the summary
   of each run of the "AAC encoder" workflow. These are objective figures, **not a listening test**.
+- `tools/derive_sbr_tables.py` does the same for the two SBR code books that are used (envelope differences in steps of
+  1.5 dB, and noise differences), again with libfaad2 as a black box.
+- `tools/sbr_check.py` codes generated signals with SBR and decodes them with libfaad2: below the crossover it compares the
+  waveform, above it the energy in bands of 750 Hz, and the timing of both halves. **Not a listening test.** With broad
+  signals the level above the crossover comes back within about 1 dB; with hits over steady tones the decoder gives it
+  about 2.5 dB lower.
 - `tools/chain_check.py` sends two tones through the service, the multiplexer of SYNWAVE-MUX and an ETI(NI) file into the
-  dablin receiver, which must give the tones back and report no damaged data. This is a software receiver, not a radio.
+  dablin receiver, which must give the tones back and report no damaged data, with AAC LC and with HE-AAC, where a band of
+  noise above the crossover must come back too. This is a software receiver, not a radio.
 - The same workflow runs ten encoders at once on an ARM64 runner. That runner is not a Compute Module 5.
 
 **Not checked:** no listening test, no comparison by ear with another encoder, no DAB+ receiver, no run on a Compute Module 5.
-The masking model and the block switching thresholds are a first choice, not tuned by listening.
+The masking model, the block switching thresholds and every choice of the SBR description are a first choice, not tuned by
+listening. SBR has not been compared with another HE-AAC encoder.
 
 ## An external encoder
 
@@ -73,6 +88,7 @@ audio. The service uses the encoder directly, and there is no loader of plug-ins
 | Filter bank: MDCT of 960 and 120, sine and Kaiser-Bessel derived windows, four window sequences, block switching | `aac_filterbank.hpp` | Against the definition and perfect reconstruction | No decoder; block switching thresholds not tuned by listening |
 | Quantiser with a scale factor | `aac_stages.hpp` | Error of dequantised values | |
 | AAC LC encoder | `aac_encoder.hpp`, `aac_tables.hpp` | Host tests; decoded and measured with FFmpeg; code books against libfaad2 | No listening, no receiver |
+| SBR (HE-AAC) | `sbr_encoder.hpp`, `sbr_tables.hpp` | Host tests; decoded and measured with libfaad2; dablin; code books against libfaad2 | No listening, no receiver |
 
 The test vectors are in the host tests (`tests/test_dabplus_superframe.cpp`, `tests/test_dab_pad.cpp`, `tests/test_mot.cpp`,
 `tests/test_aac_stages.cpp`).
@@ -124,22 +140,15 @@ aligns the two halves of a frame with the frame counter of the multiplex.
 
 ## What is still missing
 
-HE-AAC (spectral band replication), needed for the usual DAB+ bit rates:
-
-| # | Missing | Needs tables |
-|---|---|---|
-| 1 | Complex QMF analysis bank of 64 bands and the 2:1 down-sampler for the core | Yes (window) |
-| 2 | Time and frequency grid, envelope and noise floor estimation, tonality, inverse filtering modes | No (own design) |
-| 3 | SBR frequency band tables, delta coding of envelopes and noise | No |
-| 4 | SBR Huffman code books | Yes |
-| 5 | `sbr_header`, `sbr_data` in the extension payload of the fill element | No |
+HE-AAC (spectral band replication): tuning by listening, added sinusoids for tones that the copy of the low band misses,
+channel coupling, a finer time grid for transients, coding along time and 32 kHz output.
 
 HE-AAC v2 (parametric stereo):
 
 | # | Missing | Needs tables |
 |---|---|---|
-| 6 | Hybrid filter bank, inter-channel intensity and coherence, mono down-mix | Yes (filters) |
-| 7 | PS parameter coding and its extension in the SBR data | Yes (Huffman) |
+| 1 | Hybrid filter bank, inter-channel intensity and coherence, mono down-mix | Yes (filters) |
+| 2 | PS parameter coding and its extension in the SBR data | Yes (Huffman) |
 
 Also open for AAC LC: temporal noise shaping, resampling of other input rates, and tuning by listening.
 

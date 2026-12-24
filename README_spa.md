@@ -45,7 +45,7 @@ GPL-3.0-or-later - see LICENSE
 | Tecnología | C++20 |
 | Destino | Linux en el módulo de cómputo |
 | Licencia | GPL-3.0-or-later |
-| Pruebas | 32 (`ctest`) |
+| Pruebas | 33 (`ctest`) |
 
 ## 📡 Qué es
 
@@ -106,9 +106,9 @@ Sin hacer: más de un subcampo de datos por campo, la conversión de otros carac
 
 - Entrada de audio: PCM entrelazado (16 bits, 24 bits, 32 bits en coma flotante; mono o estéreo) convertido a flotantes, con las frecuencias de muestreo admitidas tomadas de un texto de configuración.
 - Camino FM: preénfasis de 50 us (por defecto) o 75 us, o ninguno, que trabaja a 96 kHz o más; el audio con otra frecuencia debe remuestrearse antes.
-- DAB+: un modelo de datos de múltiplex, servicios, componentes y texto de etiqueta dinámica, con validación y lector de texto, el empaquetado de unidades de acceso ya codificadas en supertramas de audio y la etiqueta dinámica con marcas DL Plus como datos asociados al programa. Codificación de audio en AAC LC (sin HE-AAC ni estéreo paramétrico).
+- DAB+: un modelo de datos de múltiplex, servicios, componentes y texto de etiqueta dinámica, con validación y lector de texto, el empaquetado de unidades de acceso ya codificadas en supertramas de audio y la etiqueta dinámica con marcas DL Plus como datos asociados al programa. Codificación de audio en AAC LC, con HE-AAC (SBR) como opción desactivada por defecto; sin estéreo paramétrico.
 - Un procesador de audio multibanda para FM (entrada a 48 kHz, salida a 192 kHz), como biblioteca probada con señales sintéticas.
-- Un codificador AAC LC propio codifica el audio para DAB+ (`source = aac` en el servicio, a 48 kHz). Todavía no tiene HE-AAC ni estéreo paramétrico, así que está pensado para unos 96 kbit/s o más en estéreo; se ha comprobado con decodificadores por software, no de oído ni con un receptor. AAC puede requerir una licencia de patentes (`docs/CODEC_STAGES.md`).
+- Un codificador AAC LC propio codifica el audio para DAB+ (`source = aac` en el servicio, a 48 kHz). El AAC LC está pensado para unos 96 kbit/s o más en estéreo; el HE-AAC (SBR, desactivado por defecto), para unos 32 a 80 kbit/s, y no hay estéreo paramétrico; se ha comprobado con decodificadores por software, no de oído ni con un receptor. AAC puede requerir una licencia de patentes (`docs/CODEC_STAGES.md`).
 - Un servicio ejecuta las dos vías: supertramas DAB+ con audio en silencio o de un codificador externo elegido por el usuario, con etiqueta dinámica y diapositivas, a un fichero o como EDI por TCP.
 - `synwave-dabframes` empaqueta un fichero de unidades de acceso, tratadas como bytes opacos, en supertramas DAB+ para SYNWAVE-MUX y las comprueba; hay además una capa de tramas para el audio DAB clásico (MPEG Layer II). Ninguno codifica audio. También puede meter la etiqueta dinámica y el pase de diapositivas MOT en esas supertramas (sin probar con un receptor).
 
