@@ -51,10 +51,28 @@ def signals(seconds=6.0):
     }
 
 
+def low_pass(x, hz=16000.0):
+    """Both sides are compared below 16 kHz: above that the encoder cuts the bandwidth on purpose at lower bit rates."""
+    spectrum = np.fft.rfft(x, axis=0)
+    spectrum[np.fft.rfftfreq(len(x), 1 / RATE) > hz] = 0
+    return np.fft.irfft(spectrum, len(x), axis=0)
+
+
+def reference(folder, audio, bitrate):
+    """The same audio through FFmpeg's own AAC LC encoder (1024 sample frames, not usable for DAB+), for comparison."""
+    (folder / "ref.raw").write_bytes(pcm16(audio).tobytes())
+    channels = str(audio.shape[1])
+    subprocess.run(["ffmpeg", "-v", "error", "-y", "-f", "s16le", "-ar", str(RATE), "-ac", channels, "-i",
+                    str(folder / "ref.raw"), "-c:a", "aac", "-b:a", "%dk" % bitrate, str(folder / "ref.m4a")], check=True)
+    run = subprocess.run(["ffmpeg", "-v", "error", "-i", str(folder / "ref.m4a"), "-f", "f32le", "-"],
+                         capture_output=True, check=True)
+    return np.frombuffer(run.stdout, "<f4").reshape(-1, audio.shape[1]).astype(np.float64)
+
+
 def measure(original, decoded):
     length = min(len(original), len(decoded))
-    a = original[RATE // 2:length]
-    b = decoded[RATE // 2:length]
+    a = low_pass(original[RATE // 2:length])
+    b = low_pass(decoded[RATE // 2:length])
     noise = a - b
     snr = 10 * np.log10(np.sum(a * a) / max(np.sum(noise * noise), 1e-12))
     segments, ratios = [], []
@@ -93,10 +111,10 @@ def main():
     parser.add_argument("encoder")
     parser.add_argument("--report")
     args = parser.parse_args()
-    rows = ["| signal | kbit/s | ch | SNR dB | segmental SNR dB | weighted noise/mask dB | x real time |", "|---|---|---|---|---|---|---|"]
+    rows = ["| signal | kbit/s | ch | SNR dB | segmental SNR dB | weighted noise/mask dB | x real time | FFmpeg aac segmental SNR dB |", "|---|---|---|---|---|---|---|---|"]
     failures = []
     # Lowest segmental SNR accepted at 128 kbit/s stereo: a broken table or syntax gives a few dB at most.
-    floors = {"tones": 18.0, "sweep": 18.0, "pink": 6.0, "clicks": 6.0, "voice": 15.0}
+    floors = {"tones": 30.0, "sweep": 30.0, "pink": 8.0, "clicks": 12.0, "voice": 25.0}
     with tempfile.TemporaryDirectory() as folder:
         folder = pathlib.Path(folder)
         for name, stereo in signals().items():
@@ -111,7 +129,9 @@ def main():
                 decoded = decode(folder / "out.loas", channels)[DELAY:]
                 snr, segmental, nmr = measure(audio, decoded)
                 results[(bitrate, channels)] = segmental
-                rows.append("| %s | %d | %d | %.1f | %.1f | %.1f | %.0f |" % (name, bitrate, channels, snr, segmental, nmr, speed))
+                other = measure(audio, reference(folder, audio, bitrate))[1]
+                rows.append("| %s | %d | %d | %.1f | %.1f | %.1f | %.0f | %.1f |"
+                            % (name, bitrate, channels, snr, segmental, nmr, speed, other))
             if results[(128, 2)] < floors[name]:
                 failures.append("%s: segmental SNR %.1f dB at 128 kbit/s" % (name, results[(128, 2)]))
             if results[(192, 2)] + 0.5 < results[(64, 2)]:
