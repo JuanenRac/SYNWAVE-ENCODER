@@ -278,9 +278,23 @@ int configuration_text() {
     return 0;
 }
 
+// Known answer, computed apart from the code under test: the label "Hi" in one variable size X-PAD sub-field of 8 bytes.
+int known_field() {
+    pad::Inserter inserter;
+    pad::PadSettings settings;
+    settings.subfield_bytes = 8;
+    CHECK(inserter.configure(settings).empty());
+    CHECK(inserter.set_message({"Hi", {}, false, false}).empty());
+    CHECK((inserter.next_pad_field() == Bytes{0x00, 0x00, 0xE1, 0xCE, 0x69, 0x48, 0xF0, 0x61, 0x00, 0x42, 0x20, 0x02}));
+    return 0;
+}
+
 }  // namespace
 
 int main() {
+    if (known_field() != 0) {
+        return 1;
+    }
     for (int (*test)() : {crc_known_value, exact_fields, labels_and_segments, toggle_and_changes, dl_plus, refusals, access_unit,
                           configuration_text}) {
         if (test() != 0) {

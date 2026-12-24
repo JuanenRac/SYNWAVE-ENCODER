@@ -4,6 +4,9 @@ All notable changes to this project are documented here.
 
 ## [Unreleased]
 
+- AAC filter bank for DAB+ (`include/synwave/aac_filterbank.hpp`): fast MDCT of 960 and 120 coefficients, sine and Kaiser-Bessel derived windows, the four window sequences, overlap-add synthesis and a block switching decision with one frame of look-ahead. The transform of `aac_stages.hpp` now uses it. It still cannot code audio.
+- Known-answer test vectors for the Fire code, the Reed-Solomon bytes, a whole silent super frame, a PAD field and a MOT header data group.
+- `docs/CODEC_STAGES.md`: what is here, how each part is checked, and the list of what the AAC encoder still lacks.
 - README (eight languages): the quick facts give the number of automated tests. The list of repositories includes SYNWAVE-IOS.
 
 ## [0.0.3] - Encoder service, audio processor and slideshow
