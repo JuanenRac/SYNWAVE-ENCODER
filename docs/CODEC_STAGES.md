@@ -43,6 +43,33 @@ build/synwave-dabframes mp2-test --bitrate 48 --mono --frames 250 --out test.mp2
 build/synwave-dabframes mp2-check --bitrate 48 --in test.mp2
 ```
 
+## Dynamic label and slideshow in these files
+
+`silence` makes super frames of silent audio and `pack` takes coded access units; both put in the programme associated data
+when one of these is given:
+
+- `--pad FILE`: the X-PAD settings and a label (`docs/examples/pad.conf`). Without it: variable X-PAD, 16 byte
+  sub-fields, UTF-8, DL Plus.
+- `--metadata FILE`: what is playing, instead of that label (`docs/examples/now_playing.txt`): lines `artist = ...` and
+  `title = ...` (or `text = ...`), the `StreamTitle='Artist - Title';` block of a stream, or one line `Artist - Title`.
+  Text that is not UTF-8 is read as ISO Latin 1 and a label is cut at 128 bytes.
+- `--slides DIR`: every `.jpg`, `.jpeg` and `.png` of the folder, at most 51200 bytes each, sent once in the order of
+  their names. The run fails when the super frames are too few for them. The multiplexer has to signal the slideshow
+  (`slideshow = on` in SYNWAVE-MUX).
+
+```sh
+build/synwave-dabframes silence --bitrate 64 --superframes 100 --metadata now_playing.txt --slides pictures --out programme.dabp
+build/synwave-dabframes test-units --bitrate 64 --superframes 4 --room 22 --out units.bin
+build/synwave-dabframes pack --bitrate 64 --in units.bin --metadata now_playing.txt --out programme.dabp
+```
+
+For `pack`, the access units of each super frame must be short of its size by the largest PAD field (the sub-field plus 4
+bytes, or 6 with short X-PAD) plus 2 bytes for every access unit: 22 bytes a unit with the settings above. The files are
+made once from what the input files say at that moment; the running service (`synwave-encoderd`) is the one that reads a
+label again when it changes.
+
+## Layer II
+
 Classic DAB audio is MPEG audio Layer II. Its audio coding is not here: the bit allocation, scale factor and window tables
 are those of ISO/IEC 11172-3 and 13818-3. The frames of an external Layer II encoder can be checked (header and size) and
 given to the multiplexer as they are. Their CRCs are not checked, PAD is not inserted into them, and at 24 kHz nothing

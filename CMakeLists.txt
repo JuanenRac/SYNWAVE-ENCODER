@@ -77,6 +77,7 @@ endif()
 
 # Files of one sub-channel: DAB+ super frames from opaque access units and the frame layer of DAB audio.
 synwave_test(test_dab_frames)
+synwave_test(test_pad_source)
 add_executable(synwave-dabframes tools/synwave_dabframes.cpp)
 target_include_directories(synwave-dabframes PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}/include")
 add_test(NAME dabframes_test_units COMMAND synwave-dabframes test-units --bitrate 64 --superframes 4 --out units.bin)
@@ -87,3 +88,12 @@ add_test(NAME dabframes_mp2_check COMMAND synwave-dabframes mp2-check --bitrate 
 set_tests_properties(dabframes_pack PROPERTIES DEPENDS dabframes_test_units)
 set_tests_properties(dabframes_check PROPERTIES DEPENDS dabframes_pack)
 set_tests_properties(dabframes_mp2_check PROPERTIES DEPENDS dabframes_mp2_test)
+# Super frames with the dynamic label of a metadata file, and coded units that leave room for it.
+add_test(NAME dabframes_silence_pad
+         COMMAND synwave-dabframes silence --bitrate 64 --superframes 20 --pad "${CMAKE_CURRENT_SOURCE_DIR}/docs/examples/pad.conf"
+                 --metadata "${CMAKE_CURRENT_SOURCE_DIR}/docs/examples/now_playing.txt" --out silence.dabp)
+add_test(NAME dabframes_room_units COMMAND synwave-dabframes test-units --bitrate 64 --superframes 4 --room 22 --out room.bin)
+add_test(NAME dabframes_pack_pad
+         COMMAND synwave-dabframes pack --bitrate 64 --in room.bin --metadata "${CMAKE_CURRENT_SOURCE_DIR}/docs/examples/now_playing.txt"
+                 --out room.dabp)
+set_tests_properties(dabframes_pack_pad PROPERTIES DEPENDS dabframes_room_units)

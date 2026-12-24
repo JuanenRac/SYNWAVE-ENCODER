@@ -4,6 +4,7 @@ All notable changes to this project are documented here.
 
 ## [Unreleased]
 
+- `synwave-dabframes` puts the programme associated data in the DAB+ super frames: the dynamic label from a settings file or from the metadata of what is playing (lines of artist and title, the `StreamTitle` of a stream or one line `Artist - Title`, with DL Plus tags), and the MOT slideshow from a folder of JPEG and PNG pictures. A new `silence` command makes super frames of silent audio with it, `pack` adds it to coded access units that leave room, and `test-units --room` makes test units that do (`include/synwave/pad_source.hpp`, example in `docs/examples/now_playing.txt`). Not tried with a receiver.
 - README (eight languages): `synwave-dabframes` under what is here today and the number of automated tests.
 - The Layer II frame size is now multiplied in the width of the result.
 - `synwave-dabframes` (`tools/synwave_dabframes.cpp`, `include/synwave/dab_test_units.hpp`): DAB+ super frames from a file of access units taken as opaque bytes, a check that gives the same access units back, and test access units that say in their own bytes that they are not audio. The file is what SYNWAVE-MUX reads as a sub-channel input.
