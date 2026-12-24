@@ -77,7 +77,7 @@ FM only, one carrier, no power amplifier. The work starts on the FM path (stereo
 - `CodecCatalog`: creates a configured codec by name from the factories registered in it. The name `none` (the default) creates nothing.
 - `parse_codec_selection()`: reads the codec name, `allow_test_codecs` and the `CodecConfig` values from a configuration text; see `docs/examples/codec.conf`. All values are in the file, none in the code.
 
-A plug-in implements `Codec`, registers a factory in the catalog and is chosen with `codec = <name>`. Nothing of this has run with a real codec or on SYNWAVE hardware.
+A plug-in implements `Codec`, registers a factory in the catalog and is chosen with `codec = <name>`. The AAC encoder of this repository is also offered as such a plug-in, tried with host tests; nothing of this has run on SYNWAVE hardware.
 
 ### Multiband FM audio processor
 
@@ -85,7 +85,7 @@ A plug-in implements `Codec`, registers a factory in the catalog and is chosen w
 
 ### DAB+ audio super frame
 
-`include/synwave/dabplus_superframe.hpp` packs the access units of 120 ms of audio into the super frame of ETSI TS 102 563: the header (audio parameters, access unit positions and Fire code), each access unit with its CRC and the Reed-Solomon RS(120, 110) check bytes with virtual interleaving, 120 bytes for every 8 kbit/s of the sub-channel. The access units must add up to `au_payload_bytes()`, so a codec plug-in has to size them to it. `read_super_frame` checks and unpacks, and does not correct errors. The builder takes access units as they are, so programme associated data has to be in them already. It has not been tried with a real codec or receiver.
+`include/synwave/dabplus_superframe.hpp` packs the access units of 120 ms of audio into the super frame of ETSI TS 102 563: the header (audio parameters, access unit positions and Fire code), each access unit with its CRC and the Reed-Solomon RS(120, 110) check bytes with virtual interleaving, 120 bytes for every 8 kbit/s of the sub-channel. The access units must add up to `au_payload_bytes()`, so a codec plug-in has to size them to it. `read_super_frame` checks and unpacks, and does not correct errors. The builder takes access units as they are, so programme associated data has to be in them already. With the AAC encoder of this repository it has been decoded by the dablin software receiver in CI; not tried with a radio receiver.
 
 ### Programme associated data: dynamic label and DL Plus
 
@@ -96,7 +96,7 @@ A plug-in implements `Codec`, registers a factory in the catalog and is chosen w
 - `data_stream_element` wraps a PAD field as the first element of a DAB+ access unit (ETSI TS 102 563, clause 5.4). The codec plug-in has to leave room for it, and the PAD of an access unit belongs to the audio of the next one.
 - Settings and label come from a text, see `docs/examples/pad.conf`.
 
-Not done: more than one data sub-field per field, the conversion of other characters to EBU Latin, and the signalling of the application in the FIC, which belongs to the multiplexer. It has not been tried with a receiver or an external analyser.
+Not done: more than one data sub-field per field and the signalling of the application in the FIC, which belongs to the multiplexer. The label has been read back in CI with the software receiver of SYNWAVE-TOOLS, not with a radio receiver.
 
 ### Audio inputs, EDI and programme data
 

@@ -77,7 +77,7 @@ Solo FM, una portadora, sin amplificador de potencia. El trabajo empieza a la ve
 - `CodecCatalog`: crea un códec configurado por nombre a partir de las fábricas registradas en él. El nombre `none` (el predeterminado) no crea nada.
 - `parse_codec_selection()`: lee el nombre del códec, `allow_test_codecs` y los valores de `CodecConfig` de un texto de configuración; véase `docs/examples/codec.conf`. Todos los valores están en el fichero, ninguno en el código.
 
-Un complemento implementa `Codec`, registra una fábrica en el catálogo y se elige con `codec = <nombre>`. Nada de esto se ha ejecutado con un códec real ni en hardware SYNWAVE.
+Un complemento implementa `Codec`, registra una fábrica en el catálogo y se elige con `codec = <nombre>`. El codificador AAC de este repositorio se ofrece también como complemento de este tipo, probado con pruebas en el PC; nada de esto se ha ejecutado en hardware SYNWAVE.
 
 ### Procesador de audio multibanda para FM
 
@@ -85,7 +85,7 @@ Un complemento implementa `Codec`, registra una fábrica en el catálogo y se el
 
 ### Supertrama de audio DAB+
 
-`include/synwave/dabplus_superframe.hpp` empaqueta las unidades de acceso de 120 ms de audio en la supertrama de ETSI TS 102 563: la cabecera (parámetros de audio, posiciones de las unidades de acceso y código Fire), cada unidad de acceso con su CRC y los bytes de comprobación Reed-Solomon RS(120, 110) con entrelazado virtual, 120 bytes por cada 8 kbit/s del subcanal. Las unidades de acceso deben sumar `au_payload_bytes()`, así que un códec enchufable tiene que dimensionarlas. `read_super_frame` comprueba y desempaqueta, y no corrige errores. El constructor toma las unidades de acceso tal cual, así que los datos asociados al programa ya deben ir en ellas. No se ha probado con un códec ni un receptor reales.
+`include/synwave/dabplus_superframe.hpp` empaqueta las unidades de acceso de 120 ms de audio en la supertrama de ETSI TS 102 563: la cabecera (parámetros de audio, posiciones de las unidades de acceso y código Fire), cada unidad de acceso con su CRC y los bytes de comprobación Reed-Solomon RS(120, 110) con entrelazado virtual, 120 bytes por cada 8 kbit/s del subcanal. Las unidades de acceso deben sumar `au_payload_bytes()`, así que un códec enchufable tiene que dimensionarlas. `read_super_frame` comprueba y desempaqueta, y no corrige errores. El constructor toma las unidades de acceso tal cual, así que los datos asociados al programa ya deben ir en ellas. Con el codificador AAC de este repositorio, el receptor por software dablin lo ha decodificado en CI; no se ha probado con un receptor de radio.
 
 ### Datos asociados al programa: etiqueta dinámica y DL Plus
 
@@ -96,7 +96,7 @@ Un complemento implementa `Codec`, registra una fábrica en el catálogo y se el
 - `data_stream_element` envuelve un campo PAD como primer elemento de una unidad de acceso DAB+ (ETSI TS 102 563, apartado 5.4). El códec enchufable debe dejarle sitio, y el PAD de una unidad de acceso pertenece al audio de la siguiente.
 - Los ajustes y la etiqueta salen de un texto, véase `docs/examples/pad.conf`.
 
-Sin hacer: más de un subcampo de datos por campo, la conversión de otros caracteres a EBU Latin y la señalización de la aplicación en el FIC, que corresponde al multiplexor. No se ha probado con un receptor ni con un analizador externo.
+Sin hacer: más de un subcampo de datos por campo y la señalización de la aplicación en el FIC, que corresponde al multiplexor. La etiqueta se ha leído en CI con el receptor por software de SYNWAVE-TOOLS, no con un receptor de radio.
 
 ### Entradas de audio, EDI y datos del programa
 
