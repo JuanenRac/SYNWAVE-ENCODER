@@ -4,6 +4,7 @@ All notable changes to this project are documented here.
 
 ## [Unreleased]
 
+- CI check of the whole DAB+ path: audio through the AAC encoder, the multiplexer of SYNWAVE-MUX and an ETI file into the dablin receiver (`tools/chain_check.py`).
 - AAC LC encoder of SYNWAVE's own for DAB+ (`include/synwave/aac_encoder.hpp`): 960 sample frames at 48 or 32 kHz, mono or stereo, block switching, mid/side stereo, a masking model and a rate loop over each audio super frame, with PAD data. No HE-AAC or parametric stereo yet, so it is meant for about 96 kbit/s and up in stereo. AAC may need a patent licence: see `docs/CODEC_STAGES.md`.
 - `synwave-aacenc`: DAB+ super frames from raw PCM, offline.
 - The Huffman code books are established and checked against a decoder used as a black box (`tools/derive_aac_tables.py`), and the output of the encoder is decoded and measured with FFmpeg in CI (`tools/codec_quality.py`), with ten encoders at once on ARM64.

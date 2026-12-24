@@ -28,6 +28,8 @@ build/synwave-aacenc --bitrate 128 --channels 2 --in audio.raw --out programme.d
 - `tools/codec_quality.py` codes generated signals (tones, a sweep, pink noise, clicks, a voice-like tone), decodes them with
   FFmpeg and measures signal to noise ratio, segmental SNR and a weighted noise-to-mask figure. The table is in the summary
   of each run of the "AAC encoder" workflow. These are objective figures, **not a listening test**.
+- `tools/chain_check.py` sends two tones through the service, the multiplexer of SYNWAVE-MUX and an ETI(NI) file into the
+  dablin receiver, which must give the tones back and report no damaged data. This is a software receiver, not a radio.
 - The same workflow runs ten encoders at once on an ARM64 runner. That runner is not a Compute Module 5.
 
 **Not checked:** no listening test, no comparison by ear with another encoder, no DAB+ receiver, no run on a Compute Module 5.
