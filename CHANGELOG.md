@@ -4,6 +4,8 @@ All notable changes to this project are documented here.
 
 ## [Unreleased]
 
+## [0.0.4] - DAB+ super frames and programme data
+
 - README (eight languages) and architecture page: the label and slideshow of `synwave-dabframes`, and the number of automated tests.
 - `synwave-dabframes` puts the programme associated data in the DAB+ super frames: the dynamic label from a settings file or from the metadata of what is playing (lines of artist and title, the `StreamTitle` of a stream or one line `Artist - Title`, with DL Plus tags), and the MOT slideshow from a folder of JPEG and PNG pictures. A new `silence` command makes super frames of silent audio with it, `pack` adds it to coded access units that leave room, and `test-units --room` makes test units that do (`include/synwave/pad_source.hpp`, example in `docs/examples/now_playing.txt`). Not tried with a receiver.
 - README (eight languages): `synwave-dabframes` under what is here today and the number of automated tests.
