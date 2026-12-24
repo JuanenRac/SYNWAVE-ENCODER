@@ -55,7 +55,8 @@ def main():
                              capture_output=True, timeout=180)
     log = run.stderr.decode(errors="replace")
     print(log[-4000:])
-    pcm = np.frombuffer(run.stdout[: len(run.stdout) // 4 * 4], "<i2").reshape(-1, 2).astype(np.float64) / 32768
+    # dablin writes the PCM of its decoder: 32 bit floats, two channels
+    pcm = np.frombuffer(run.stdout[: len(run.stdout) // 8 * 8], "<f4").reshape(-1, 2).astype(np.float64)
     seconds = len(pcm) / RATE
     print("decoded %.2f s" % seconds)
     if seconds < SECONDS - 3:
