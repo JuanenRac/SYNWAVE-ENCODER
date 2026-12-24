@@ -1,0 +1,729 @@
+// =============================================================================
+// SYNWAVE - include/synwave/stream_input.hpp
+// Copyright (C) 2026 JuanenRac (Electro Hobby 3D) <electrohobby3d@gmail.com>
+// GPL-3.0-or-later - see LICENSE
+// =============================================================================
+#pragma once
+
+#include <algorithm>
+#include <cstddef>
+#include <cstdint>
+#include <cstring>
+#include <filesystem>
+#include <fstream>
+#include <map>
+#include <memory>
+#include <string>
+#include <string_view>
+#include <utility>
+#include <vector>
+
+#include "synwave/audio_input.hpp"
+#include "synwave/contribution.hpp"
+#include "synwave/pipe_process.hpp"
+#include "synwave/text_config.hpp"
+
+#ifndef _WIN32
+#include <netdb.h>
+#endif
+
+namespace synwave::encoder::input {
+
+// Where the audio of the service comes from: a looped file, raw PCM over TCP, RTP with L16 or L24 (RFC 3550, 3551, 3190), an
+// Icecast style HTTP stream with its titles, or a program of the user that writes raw PCM. Whatever it is, the service takes
+// stereo floats at 48 kHz at its own pace. No audio decoder is included: compressed streams need a program of the user.
+
+using Bytes = std::vector<std::uint8_t>;
+
+constexpr std::uint32_t kSampleRate = 48000;
+constexpr std::size_t kFileMaxBytes = 256U * 1024U * 1024U;
+
+enum class Kind { None, File, Tcp, Rtp, Http, Command };
+
+struct Spec {
+    Kind kind = Kind::None;
+    std::string target;               // file name, command, or the path of the HTTP request
+    std::string host;                 // HTTP only
+    contribution::Endpoint endpoint;  // TCP and RTP: a numeric IPv4 address; HTTP: the port
+};
+
+// "file:NAME", "tcp:a.b.c.d:port", "rtp:a.b.c.d:port", "http://host[:port]/path" or "command:...". False leaves `out` as it was.
+inline bool parse_spec(std::string_view value, Spec& out) {
+    Spec s;
+    const auto after = [&](std::string_view prefix) {
+        if (value.size() <= prefix.size() || value.substr(0, prefix.size()) != prefix) {
+            return false;
+        }
+        value.remove_prefix(prefix.size());
+        return true;
+    };
+    if (after("file:")) {
+        s.kind = Kind::File;
+        s.target = std::string(value);
+    } else if (after("command:")) {
+        s.kind = Kind::Command;
+        s.target = std::string(value);
+        if (!text::printable(value) || value.size() > 1024) {
+            return false;
+        }
+    } else if (after("tcp:")) {
+        s.kind = Kind::Tcp;
+        if (!contribution::parse_endpoint(value, s.endpoint)) {
+            return false;
+        }
+    } else if (after("rtp:")) {
+        s.kind = Kind::Rtp;
+        if (!contribution::parse_endpoint(value, s.endpoint)) {
+            return false;
+        }
+    } else if (after("http://")) {
+        s.kind = Kind::Http;
+        const std::size_t slash = value.find('/');
+        std::string_view host = value.substr(0, slash);
+        s.target = slash == std::string_view::npos ? "/" : std::string(value.substr(slash));
+        s.endpoint.port = 80;
+        const std::size_t colon = host.rfind(':');
+        if (colon != std::string_view::npos) {
+            unsigned long port = 0;
+            if (!text::to_unsigned(host.substr(colon + 1), 10, 65535UL, port) || port == 0) {
+                return false;
+            }
+            s.endpoint.port = port;
+            host = host.substr(0, colon);
+        }
+        s.host = std::string(host);
+        // Nothing that could add a line to the request.
+        if (s.host.empty() || !text::printable(value) || value.find_first_of(" \r\n\t@") != std::string_view::npos) {
+            return false;
+        }
+    } else {
+        return false;
+    }
+    out = std::move(s);
+    return true;
+}
+
+// Takes the titles out of an Icecast style stream: after every `interval` bytes of audio comes one length byte (in units of
+// 16 bytes) and that much text, such as StreamTitle='Artist - Title';. An interval of 0 means the stream has none.
+class IcyParser {
+public:
+    void reset(std::size_t interval) {
+        interval_ = interval;
+        audio_left_ = interval;
+        meta_left_ = 0;
+        in_length_ = false;
+        meta_.clear();
+    }
+
+    void push(const std::uint8_t* data, std::size_t size, Bytes& audio) {
+        if (interval_ == 0) {
+            audio.insert(audio.end(), data, data + size);
+            return;
+        }
+        std::size_t at = 0;
+        while (at < size) {
+            if (audio_left_ > 0) {
+                const std::size_t take = std::min(audio_left_, size - at);
+                audio.insert(audio.end(), data + at, data + at + take);
+                at += take;
+                audio_left_ -= take;
+                in_length_ = audio_left_ == 0;
+            } else if (in_length_) {
+                meta_left_ = static_cast<std::size_t>(data[at++]) * 16U;
+                in_length_ = false;
+                meta_.clear();
+                if (meta_left_ == 0) {
+                    audio_left_ = interval_;
+                }
+            } else {
+                const std::size_t take = std::min(meta_left_, size - at);
+                meta_.append(reinterpret_cast<const char*>(data + at), take);
+                at += take;
+                meta_left_ -= take;
+                if (meta_left_ == 0) {
+                    take_title();
+                    audio_left_ = interval_;
+                }
+            }
+        }
+    }
+
+    // The bytes of the last title received, as they came.
+    const std::string& title() const { return title_; }
+    void forget_title() { title_.clear(); }
+
+private:
+    void take_title() {
+        constexpr std::string_view key = "StreamTitle='";
+        const std::size_t from = meta_.find(key);
+        if (from == std::string::npos) {
+            return;
+        }
+        std::size_t to = meta_.find("';", from + key.size());
+        if (to == std::string::npos) {
+            to = meta_.find('\0', from + key.size());
+        }
+        title_ = meta_.substr(from + key.size(), to == std::string::npos ? std::string::npos : to - from - key.size());
+    }
+
+    std::size_t interval_ = 0;
+    std::size_t audio_left_ = 0;
+    std::size_t meta_left_ = 0;
+    bool in_length_ = false;
+    std::string meta_;
+    std::string title_;
+};
+
+// The HTTP side of an Icecast style stream, without TLS and without redirections. It never blocks (the name is resolved once,
+// in open()), tries again after a pause that doubles up to thirty seconds and drops a connection that is silent for ten.
+class HttpStream {
+public:
+    static constexpr std::size_t kHeaderMax = 16384;
+
+    HttpStream() = default;
+    HttpStream(const HttpStream&) = delete;
+    HttpStream& operator=(const HttpStream&) = delete;
+    ~HttpStream() { contribution::detail::shut(handle_); }
+
+    bool open(const Spec& spec) {
+        if (contribution::detail::tcp_socket_ready() == false) {
+            return false;
+        }
+        addrinfo hints{};
+        hints.ai_family = AF_INET;
+        hints.ai_socktype = SOCK_STREAM;
+        addrinfo* found = nullptr;
+        if (getaddrinfo(spec.host.c_str(), nullptr, &hints, &found) != 0 || found == nullptr) {
+            return false;
+        }
+        std::memcpy(&address_, found->ai_addr, sizeof address_);
+        freeaddrinfo(found);
+        address_.sin_port = htons(static_cast<std::uint16_t>(spec.endpoint.port));
+        request_ = "GET " + spec.target + " HTTP/1.0\r\nHost: " + spec.host + ":" + std::to_string(spec.endpoint.port) +
+                   "\r\nUser-Agent: SYNWAVE-ENCODER\r\nIcy-MetaData: 1\r\nConnection: close\r\n\r\n";
+        return true;
+    }
+
+    // Appends the audio bytes that have arrived, while `audio` holds less than `limit`.
+    void poll(std::int64_t now_ms, Bytes& audio, std::size_t limit) {
+        if (handle_ == contribution::kNone) {
+            if (now_ms < retry_ms_) {
+                return;
+            }
+            connect_now(now_ms);
+            return;
+        }
+        if (sent_ < request_.size()) {
+            if (!contribution::detail::writable(handle_)) {
+                if (now_ms - heard_ms_ > 10000) {
+                    drop(now_ms);
+                }
+                return;
+            }
+#ifdef _WIN32
+            const long n = ::send(handle_, request_.data() + sent_, static_cast<int>(request_.size() - sent_), 0);
+#else
+            const long n = static_cast<long>(::send(handle_, request_.data() + sent_, request_.size() - sent_, MSG_NOSIGNAL));
+#endif
+            if (n < 0) {
+                if (!contribution::detail::would_block()) {
+                    drop(now_ms);
+                }
+                return;
+            }
+            sent_ += static_cast<std::size_t>(n);
+            return;
+        }
+        std::uint8_t buffer[4096];
+        while (audio.size() < limit) {
+            const long got = static_cast<long>(recv(handle_, reinterpret_cast<char*>(buffer), sizeof buffer, 0));
+            if (got <= 0) {
+                if (got == 0 || !contribution::detail::would_block() || now_ms - heard_ms_ > 10000) {
+                    drop(now_ms);
+                }
+                return;
+            }
+            heard_ms_ = now_ms;
+            if (!take(buffer, static_cast<std::size_t>(got), audio)) {
+                drop(now_ms);
+                return;
+            }
+        }
+    }
+
+    // True while a 200 response is being received.
+    bool connected() const { return in_body_; }
+    const std::string& title() const { return icy_.title(); }
+    std::size_t failures() const { return failures_; }
+
+private:
+    void connect_now(std::int64_t now_ms) {
+        retry_ms_ = now_ms + pause_ms_;
+        pause_ms_ = std::min<std::int64_t>(pause_ms_ * 2, 30000);
+        handle_ = contribution::detail::tcp_socket();
+        if (handle_ == contribution::kNone) {
+            return;
+        }
+        heard_ms_ = now_ms;
+        sent_ = 0;
+        header_.clear();
+        in_body_ = false;
+        if (connect(handle_, reinterpret_cast<const sockaddr*>(&address_), sizeof(address_)) != 0) {
+#ifdef _WIN32
+            const bool pending = WSAGetLastError() == WSAEWOULDBLOCK;
+#else
+            const bool pending = errno == EINPROGRESS;
+#endif
+            if (!pending) {
+                drop(now_ms);
+            }
+        }
+    }
+
+    bool take(const std::uint8_t* data, std::size_t size, Bytes& audio) {
+        if (in_body_) {
+            icy_.push(data, size, audio);
+            return true;
+        }
+        header_.append(reinterpret_cast<const char*>(data), size);
+        const std::size_t end = header_.find("\r\n\r\n");
+        if (end == std::string::npos) {
+            return header_.size() <= kHeaderMax;
+        }
+        const std::size_t first = header_.find("\r\n");
+        const std::string status = header_.substr(0, first);
+        const std::size_t space = status.find(' ');
+        if (space == std::string::npos || status.compare(space + 1, 3, "200") != 0) {
+            return false;
+        }
+        unsigned long interval = 0;
+        std::string lower = header_.substr(0, end + 2);
+        for (char& c : lower) {
+            c = c >= 'A' && c <= 'Z' ? static_cast<char>(c - 'A' + 'a') : c;
+        }
+        const std::size_t at = lower.find("\r\nicy-metaint:");
+        if (at != std::string::npos) {
+            const std::size_t from = at + 14;
+            const std::string_view number = text::trim(std::string_view(lower).substr(from, lower.find("\r\n", from) - from));
+            if (!text::to_unsigned(number, 10, 1UL << 20, interval)) {
+                return false;
+            }
+        }
+        icy_.reset(interval);
+        in_body_ = true;
+        pause_ms_ = 500;
+        const std::string body = header_.substr(end + 4);
+        header_.clear();
+        icy_.push(reinterpret_cast<const std::uint8_t*>(body.data()), body.size(), audio);
+        return true;
+    }
+
+    void drop(std::int64_t now_ms) {
+        contribution::detail::shut(handle_);
+        in_body_ = false;
+        retry_ms_ = std::max(retry_ms_, now_ms + 500);
+        ++failures_;
+    }
+
+    contribution::Handle handle_ = contribution::kNone;
+    sockaddr_in address_{};
+    std::string request_;
+    std::string header_;
+    std::size_t sent_ = 0;
+    std::int64_t retry_ms_ = 0;
+    std::int64_t pause_ms_ = 500;
+    std::int64_t heard_ms_ = 0;
+    bool in_body_ = false;
+    std::size_t failures_ = 0;
+    IcyParser icy_;
+};
+
+// RTP packets put back in order. A packet that is missing is given up once `kWindow` later ones wait; late and repeated
+// packets are dropped. Nothing is made up in place of what was lost.
+class RtpReorder {
+public:
+    static constexpr std::size_t kWindow = 8;
+
+    // Takes one datagram and appends the payload that is now in order. False when it is not a usable RTP packet.
+    bool push(const std::uint8_t* data, std::size_t size, Bytes& out) {
+        if (size < 12 || (data[0] >> 6) != 2) {
+            return false;
+        }
+        std::size_t begin = 12 + static_cast<std::size_t>(data[0] & 0x0F) * 4;
+        if ((data[0] & 0x10) != 0) {  // header extension
+            if (size < begin + 4) {
+                return false;
+            }
+            begin += 4 + ((static_cast<std::size_t>(data[begin + 2]) << 8) | data[begin + 3]) * 4;
+        }
+        std::size_t end = size;
+        if ((data[0] & 0x20) != 0) {  // padding: its length is the last byte
+            if (data[size - 1] == 0 || data[size - 1] > size) {
+                return false;
+            }
+            end = size - data[size - 1];
+        }
+        if (begin >= end) {
+            return false;
+        }
+        const auto sequence = static_cast<std::uint16_t>((data[2] << 8) | data[3]);
+        const std::uint32_t source = (static_cast<std::uint32_t>(data[8]) << 24) | (static_cast<std::uint32_t>(data[9]) << 16) |
+                                     (static_cast<std::uint32_t>(data[10]) << 8) | data[11];
+        if (!started_ || source != source_) {  // a new sender starts its own numbering
+            waiting_.clear();
+            started_ = true;
+            source_ = source;
+            next_ = sequence;
+        }
+        const auto ahead = static_cast<std::uint16_t>(sequence - static_cast<std::uint16_t>(next_));
+        if (ahead >= 0x8000U) {
+            ++late_;
+            return true;
+        }
+        if (!waiting_.emplace(next_ + ahead, Bytes(data + begin, data + end)).second) {
+            ++late_;
+            return true;
+        }
+        while (!waiting_.empty()) {
+            const auto first = waiting_.begin();
+            if (first->first != next_) {
+                if (waiting_.size() <= kWindow) {
+                    break;
+                }
+                lost_ += static_cast<std::size_t>(first->first - next_);
+                next_ = first->first;
+            }
+            out.insert(out.end(), first->second.begin(), first->second.end());
+            waiting_.erase(first);
+            ++next_;
+        }
+        return true;
+    }
+
+    std::size_t lost() const { return lost_; }
+    std::size_t late() const { return late_; }
+
+private:
+    std::map<std::uint64_t, Bytes> waiting_;
+    std::uint64_t next_ = 0;
+    std::uint32_t source_ = 0;
+    std::size_t lost_ = 0;
+    std::size_t late_ = 0;
+    bool started_ = false;
+};
+
+// The header of a WAV file: PCM of 16 or 24 bits or 32-bit float, mono or stereo, at 48 kHz. `begin` and `size` give the
+// samples. An empty string on success.
+inline std::string parse_wav(const Bytes& file, AudioFormat& format, std::size_t& begin, std::size_t& size) {
+    const auto u16 = [&](std::size_t at) { return static_cast<unsigned>(file[at]) | (static_cast<unsigned>(file[at + 1]) << 8); };
+    const auto u32 = [&](std::size_t at) { return static_cast<std::uint32_t>(u16(at)) | (static_cast<std::uint32_t>(u16(at + 2)) << 16); };
+    if (file.size() < 12 || std::memcmp(file.data(), "RIFF", 4) != 0 || std::memcmp(file.data() + 8, "WAVE", 4) != 0) {
+        return "not a WAV file";
+    }
+    bool have_format = false;
+    AudioFormat found;
+    for (std::size_t at = 12; at + 8 <= file.size();) {
+        const std::size_t length = u32(at + 4);
+        const std::size_t body = at + 8;
+        if (std::memcmp(file.data() + at, "fmt ", 4) == 0 && length >= 16 && length <= file.size() - body) {
+            unsigned code = u16(body);
+            if (code == 0xFFFE && length >= 40) {
+                code = u16(body + 24);  // WAVE_FORMAT_EXTENSIBLE: the code starts the sub format
+            }
+            const unsigned bits = u16(body + 14);
+            found.channels = u16(body + 2);
+            found.sample_rate_hz = u32(body + 4);
+            if (code == 1 && bits == 16) {
+                found.format = SampleFormat::S16;
+            } else if (code == 1 && bits == 24) {
+                found.format = SampleFormat::S24;
+            } else if (code == 3 && bits == 32) {
+                found.format = SampleFormat::F32;
+            } else {
+                return "the WAV file must be PCM of 16 or 24 bits or 32-bit float";
+            }
+            have_format = true;
+        } else if (std::memcmp(file.data() + at, "data", 4) == 0) {
+            if (!have_format) {
+                return "the WAV file has no format before its data";
+            }
+            if (found.channels < 1 || found.channels > 2 || found.sample_rate_hz != kSampleRate) {
+                return "the WAV file must be mono or stereo at 48000 Hz";
+            }
+            format = found;
+            begin = body;
+            size = std::min(length, file.size() - body);
+            size -= size % frame_bytes(found);
+            return size == 0 ? "the WAV file has no audio" : std::string();
+        }
+        if (length > file.size() - body) {
+            break;
+        }
+        at = body + length + (length & 1U);
+    }
+    return "the WAV file has no audio";
+}
+
+struct Settings {
+    Spec spec;
+    AudioFormat format{};  // of raw PCM; a WAV file says its own
+    std::string decoder;   // HTTP only: a program that reads the stream and writes raw PCM in `format`
+};
+
+// One audio input. Every call of read() gives the next `frames` sample frames as interleaved stereo at 48 kHz.
+class Source {
+public:
+    Source() = default;
+    Source(const Source&) = delete;
+    Source& operator=(const Source&) = delete;
+    ~Source() { close_socket(); }
+
+    // `directory` is where relative paths start and where programs run. With `dry_run` files are read and nothing else is
+    // opened. An empty string on success.
+    std::string open(const Settings& settings, const std::string& directory, bool dry_run) {
+        settings_ = settings;
+        directory_ = directory;
+        format_ = settings.format;
+        format_.sample_rate_hz = kSampleRate;
+        if (frame_bytes(format_) == 0 || format_.channels > 2) {
+            return "the input must be mono or stereo";
+        }
+        const Spec& spec = settings_.spec;
+        if (spec.kind == Kind::Http && settings_.decoder.empty()) {
+            return "an http input needs a decoder program";
+        }
+        if (spec.kind == Kind::File) {
+            return open_file();
+        }
+        if (spec.kind == Kind::Rtp && format_.format == SampleFormat::F32) {
+            return "RTP carries L16 (s16) or L24 (s24)";
+        }
+        if (dry_run) {
+            return std::string();
+        }
+        switch (spec.kind) {
+            case Kind::Tcp:
+                listener_ = std::make_unique<contribution::TcpListener>();
+                return listener_->open(spec.endpoint) ? std::string() : "cannot listen on the address of the input";
+            case Kind::Rtp:
+                return open_udp() ? std::string() : "cannot listen for RTP on the address of the input";
+            case Kind::Http:
+                http_ = std::make_unique<HttpStream>();
+                if (!http_->open(spec)) {
+                    return "the name of the stream server cannot be resolved";
+                }
+                return program_.start(settings_.decoder, directory_);
+            case Kind::Command:
+                return program_.start(spec.target, directory_);
+            default:
+                return "there is no input";
+        }
+    }
+
+    // False when audio was missing: `stereo` is then silence, and what had arrived waits for the next call.
+    bool read(std::int64_t now_ms, std::size_t frames, std::vector<float>& stereo) {
+        const std::size_t need = frames * frame_bytes(format_);
+        Bytes data;
+        if (settings_.spec.kind == Kind::File) {
+            while (!file_.empty() && data.size() < need) {
+                const std::size_t take = std::min(need - data.size(), file_.size() - at_);
+                const auto from = file_.begin() + static_cast<std::ptrdiff_t>(at_);
+                data.insert(data.end(), from, from + static_cast<std::ptrdiff_t>(take));
+                at_ = (at_ + take) % file_.size();
+            }
+        } else {
+            receive(now_ms, need);
+            if (buffer_.size() >= need) {
+                data.assign(buffer_.begin(), buffer_.begin() + static_cast<std::ptrdiff_t>(need));
+                buffer_.erase(buffer_.begin(), buffer_.begin() + static_cast<std::ptrdiff_t>(need));
+            }
+        }
+        std::vector<float> samples;
+        if (data.size() != need || !decode_audio(format_, data.data(), data.size(), samples)) {
+            stereo.assign(frames * 2, 0.0F);
+            ++starved_;
+            return false;
+        }
+        if (format_.channels == 2) {
+            stereo = std::move(samples);
+        } else {
+            stereo.clear();
+            stereo.reserve(frames * 2);
+            for (const float v : samples) {
+                stereo.push_back(v);
+                stereo.push_back(v);
+            }
+        }
+        return true;
+    }
+
+    // The title an HTTP stream sends, as it came; empty without one or while there is no connection.
+    std::string title() const { return http_ && http_->connected() ? http_->title() : std::string(); }
+    std::size_t starved() const { return starved_; }
+    std::size_t lost_packets() const { return rtp_.lost(); }
+    std::size_t dropped_bytes() const { return dropped_; }
+    std::size_t restarts() const { return restarts_ + (http_ ? http_->failures() : 0); }
+    const char* kind_name() const {
+        constexpr const char* names[] = {"none", "file", "tcp", "rtp", "http", "command"};
+        return names[static_cast<int>(settings_.spec.kind)];
+    }
+
+private:
+    std::string open_file() {
+        const std::filesystem::path path = std::filesystem::path(directory_) / std::filesystem::path(settings_.spec.target);
+        const std::string name = settings_.spec.target;
+        std::error_code error;
+        const std::uintmax_t length = std::filesystem::file_size(path, error);
+        if (error) {
+            return "cannot read " + name;
+        }
+        if (length > kFileMaxBytes) {
+            return name + " is larger than 256 MB";
+        }
+        std::ifstream in(path, std::ios::binary);
+        file_.resize(static_cast<std::size_t>(length));
+        if (!in.read(reinterpret_cast<char*>(file_.data()), static_cast<std::streamsize>(length))) {
+            return "cannot read " + name;
+        }
+        const std::string extension = path.extension().string();
+        if (extension == ".wav" || extension == ".WAV") {
+            std::size_t begin = 0;
+            std::size_t size = 0;
+            const std::string problem = parse_wav(file_, format_, begin, size);
+            if (!problem.empty()) {
+                return name + ": " + problem;
+            }
+            file_.erase(file_.begin(), file_.begin() + static_cast<std::ptrdiff_t>(begin));
+            file_.resize(size);
+        }
+        file_.resize(file_.size() - file_.size() % frame_bytes(format_));
+        return file_.empty() ? "cannot read " + name : std::string();
+    }
+
+    bool open_udp() {
+        sockaddr_in address{};
+        if (!contribution::detail::tcp_socket_ready() || !contribution::to_address(settings_.spec.endpoint, address)) {
+            return false;
+        }
+        udp_ = socket(AF_INET, SOCK_DGRAM, IPPROTO_UDP);
+        if (udp_ == contribution::kNone) {
+            return false;
+        }
+        contribution::detail::non_blocking(udp_);
+        const int on = 1;
+        setsockopt(udp_, SOL_SOCKET, SO_REUSEADDR, reinterpret_cast<const char*>(&on), sizeof(on));
+        const std::uint32_t host = ntohl(address.sin_addr.s_addr);
+        const bool multicast = (host >> 28) == 0xEU;
+        sockaddr_in local = address;
+#ifdef _WIN32
+        if (multicast) {
+            local.sin_addr.s_addr = htonl(INADDR_ANY);
+        }
+#endif
+        if (bind(udp_, reinterpret_cast<const sockaddr*>(&local), sizeof(local)) != 0) {
+            close_socket();
+            return false;
+        }
+        if (multicast) {
+            ip_mreq group{};
+            group.imr_multiaddr = address.sin_addr;
+            group.imr_interface.s_addr = htonl(INADDR_ANY);
+            if (setsockopt(udp_, IPPROTO_IP, IP_ADD_MEMBERSHIP, reinterpret_cast<const char*>(&group), sizeof(group)) != 0) {
+                close_socket();
+                return false;
+            }
+        }
+        return true;
+    }
+
+    void close_socket() { contribution::detail::shut(udp_); }
+
+    // At most half a second waits. A sender that can be held back is held back; RTP cannot, so its oldest audio is dropped.
+    void receive(std::int64_t now_ms, std::size_t need) {
+        const std::size_t limit = need * 20;
+        switch (settings_.spec.kind) {
+            case Kind::Tcp:
+                if (listener_) {
+                    listener_->poll(buffer_, limit);
+                }
+                break;
+            case Kind::Rtp:
+                receive_rtp(limit);
+                break;
+            case Kind::Command:
+                restart(settings_.spec.target, now_ms);
+                program_.read(buffer_, limit);
+                break;
+            case Kind::Http:
+                if (http_) {
+                    restart(settings_.decoder, now_ms);
+                    http_->poll(now_ms, compressed_, 65536);
+                    const std::size_t taken = program_.write(compressed_.data(), compressed_.size());
+                    compressed_.erase(compressed_.begin(), compressed_.begin() + static_cast<std::ptrdiff_t>(taken));
+                    program_.read(buffer_, limit);
+                }
+                break;
+            default:
+                break;
+        }
+    }
+
+    // A program that has ended is started again after two seconds.
+    void restart(const std::string& command, std::int64_t now_ms) {
+        if (program_.running()) {
+            return;
+        }
+        if (restart_ms_ < 0) {
+            restart_ms_ = now_ms + 2000;
+        } else if (now_ms >= restart_ms_) {
+            restart_ms_ = -1;
+            ++restarts_;
+            program_.start(command, directory_);
+        }
+    }
+
+    void receive_rtp(std::size_t limit) {
+        std::uint8_t packet[9000];
+        for (int i = 0; i < 1000 && udp_ != contribution::kNone; ++i) {
+            const long got = static_cast<long>(recv(udp_, reinterpret_cast<char*>(packet), sizeof packet, 0));
+            if (got <= 0) {
+                break;
+            }
+            Bytes ordered;
+            rtp_.push(packet, static_cast<std::size_t>(got), ordered);
+            const std::size_t width = bytes_per_sample(format_.format);
+            if (format_.format != SampleFormat::F32) {  // L16 and L24 travel with the most significant byte first
+                for (std::size_t at = 0; at + width <= ordered.size(); at += width) {
+                    std::swap(ordered[at], ordered[at + width - 1]);
+                }
+            }
+            ordered.resize(ordered.size() - ordered.size() % frame_bytes(format_));
+            buffer_.insert(buffer_.end(), ordered.begin(), ordered.end());
+        }
+        if (buffer_.size() > limit) {
+            std::size_t excess = buffer_.size() - limit;
+            excess -= excess % frame_bytes(format_);
+            buffer_.erase(buffer_.begin(), buffer_.begin() + static_cast<std::ptrdiff_t>(excess));
+            dropped_ += excess;
+        }
+    }
+
+    Settings settings_;
+    std::string directory_;
+    AudioFormat format_{};
+    Bytes file_;
+    std::size_t at_ = 0;
+    Bytes buffer_;      // raw PCM that waits
+    Bytes compressed_;  // HTTP stream that the decoder has not taken yet
+    std::unique_ptr<contribution::TcpListener> listener_;
+    std::unique_ptr<HttpStream> http_;
+    io::PipeProcess program_;
+    std::int64_t restart_ms_ = -1;
+    RtpReorder rtp_;
+    contribution::Handle udp_ = contribution::kNone;
+    std::size_t starved_ = 0;
+    std::size_t dropped_ = 0;
+    std::size_t restarts_ = 0;
+};
+
+}  // namespace synwave::encoder::input

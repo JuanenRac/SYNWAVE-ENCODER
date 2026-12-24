@@ -119,24 +119,35 @@ inline bool parse_endpoint(std::string_view text, Endpoint& out) {
 
 namespace detail {
 
-inline Handle tcp_socket() {
+// Starts the socket library where one has to be started.
+inline bool tcp_socket_ready() {
 #ifdef _WIN32
     static const bool started = [] {
         WSADATA data;
         return WSAStartup(MAKEWORD(2, 2), &data) == 0;
     }();
-    if (!started) {
+    return started;
+#else
+    return true;
+#endif
+}
+
+inline void non_blocking(Handle handle) {
+#ifdef _WIN32
+    u_long on = 1;
+    ioctlsocket(handle, FIONBIO, &on);
+#else
+    fcntl(handle, F_SETFL, fcntl(handle, F_GETFL, 0) | O_NONBLOCK);
+#endif
+}
+
+inline Handle tcp_socket() {
+    if (!tcp_socket_ready()) {
         return kNone;
     }
-#endif
     const Handle handle = socket(AF_INET, SOCK_STREAM, IPPROTO_TCP);
     if (handle != kNone) {
-#ifdef _WIN32
-        u_long on = 1;
-        ioctlsocket(handle, FIONBIO, &on);
-#else
-        fcntl(handle, F_SETFL, fcntl(handle, F_GETFL, 0) | O_NONBLOCK);
-#endif
+        non_blocking(handle);
     }
     return handle;
 }

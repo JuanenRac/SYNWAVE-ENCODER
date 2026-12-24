@@ -77,7 +77,8 @@ int main(int argc, char** argv) {
             config.superframe_file.clear();
             config.edi_connect.reset();
             config.fm_output_file.clear();
-            config.fm_input_listen.reset();
+            config.label_out_file.clear();
+            config.dry_run = true;
         }
         problem = encoder.open(config, directory.empty() ? "." : directory);
     }

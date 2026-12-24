@@ -4,6 +4,10 @@ All notable changes to this project are documented here.
 
 ## [Unreleased]
 
+- Audio inputs of the service (`include/synwave/stream_input.hpp`): a looped file (WAV or raw), raw PCM over TCP, RTP with L16 or L24, an Icecast style HTTP stream through a decoder program of the user, or any program of the user that writes PCM. No decoder is included.
+- The external DAB+ encoder can be given the audio of an input on its standard input (`dab_input`, Linux only).
+- The dynamic label follows the title of a stream or a text file (`dls_file`), with DL Plus artist and title tags, and can be written to a file for another program (`label_out_file`).
+
 ## [0.0.4] - DAB+ super frames and programme data
 
 - README (eight languages) and architecture page: the label and slideshow of `synwave-dabframes`, and the number of automated tests.

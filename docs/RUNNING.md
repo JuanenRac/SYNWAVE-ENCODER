@@ -22,7 +22,25 @@ The logical frames go to `superframe_file` (read by SYNWAVE-MUX as `input.N = fi
 
 ## FM path
 
-`fm_input` (48 kHz PCM from a looped file or from whoever connects to the TCP port) goes through the multiband processor into `fm_output_file`: raw 32-bit floats, two channels at 192 kHz with pre-emphasis. The input is not paced by the sender: when audio is missing the processor gets silence (`starved_frames`). Clock differences of a live source are the job of SYNWAVE-MEDIA.
+`fm_input` (48 kHz PCM from one of the audio inputs below) goes through the multiband processor into `fm_output_file`: raw 32-bit floats, two channels at 192 kHz with pre-emphasis. When audio is missing the processor gets silence (`starved_frames`). Clock differences of a live source are the job of SYNWAVE-MEDIA.
+
+## Audio inputs
+
+`fm_input` and `dab_input` take the same kinds of value; `_format` (`s16`, `s24`, `f32`) and `_channels` (1 or 2) describe raw PCM, always at 48 kHz.
+
+| Value | Audio |
+|---|---|
+| `file:NAME` | A WAV file, or raw PCM, played in a loop (at most 256 MB). |
+| `tcp:address:port` | Raw PCM from whoever connects. |
+| `rtp:address:port` | RTP with L16 or L24, unicast or multicast. Packets are put back in order; lost ones are counted, not made up. |
+| `http://host:port/path` | An Icecast style stream, without TLS or redirections. It needs `_decoder`, a program of yours that reads the stream and writes raw PCM. |
+| `command:...` | A program of yours that writes raw PCM. |
+
+No decoder is included. `command:` and `_decoder` run through the shell and need Linux, so only the operator of the machine should be able to write the configuration file.
+
+`dab_input` needs `source = external` and Linux: the external encoder is given 16-bit PCM on its standard input. `dab_input = fm` gives it the audio of `fm_input`. The encoder of this repository does not code audio.
+
+The dynamic label is the title of an `http` stream, else the first line of `dls_file`, else the text of `pad_file`; `label_out_file` writes the label that is on for another program.
 
 ## Checking the output
 

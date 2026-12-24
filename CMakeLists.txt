@@ -64,6 +64,7 @@ add_executable(synwave-encoderd tools/synwave_encoderd.cpp)
 target_include_directories(synwave-encoderd PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}/include")
 synwave_test(test_mot)
 synwave_test(test_service)
+synwave_test(test_stream_input)
 add_test(NAME encoderd_example
          COMMAND synwave-encoderd --config "${CMAKE_CURRENT_SOURCE_DIR}/docs/examples/encoderd.conf" --check)
 if(NOT MSVC)
@@ -73,6 +74,7 @@ endif()
 if(WIN32)
   target_link_libraries(synwave-encoderd PRIVATE ws2_32)
   target_link_libraries(test_service PRIVATE ws2_32)
+  target_link_libraries(test_stream_input PRIVATE ws2_32)
 endif()
 
 # Files of one sub-channel: DAB+ super frames from opaque access units and the frame layer of DAB audio.

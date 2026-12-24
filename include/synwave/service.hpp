@@ -28,16 +28,20 @@
 #include "synwave/external_encoder.hpp"
 #include "synwave/fm_processor.hpp"
 #include "synwave/mot.hpp"
+#include "synwave/now_playing.hpp"
+#include "synwave/pipe_process.hpp"
 #include "synwave/processor_settings.hpp"
+#include "synwave/stream_input.hpp"
 #include "synwave/text_config.hpp"
 
 namespace synwave::encoder::service {
 
 // The encoder as a service. DAB+ path: every 24 ms one logical frame of a sub-channel, from super frames made here (silent
 // audio, with the dynamic label, DL Plus and the slideshow in the PAD) or read from an external encoder, written to a file
-// and sent to the multiplexer. FM path: PCM at 48 kHz through the audio processor into a file. The caller owns the clock
-// and calls tick() every 24 ms (tools/synwave_encoderd.cpp). The own encoder codes silence only: there is no audio codec
-// here. Nothing is emitted.
+// and sent to the multiplexer. FM path: PCM at 48 kHz through the audio processor into a file. Both take their audio from the
+// inputs of stream_input.hpp; on the DAB+ path it is handed to the external encoder. The label of the PAD comes from the title
+// of a stream, a text file or pad_file. The caller owns the clock and calls tick() every 24 ms (tools/synwave_encoderd.cpp).
+// The own encoder codes silence only: there is no audio codec here. Nothing is emitted.
 
 using Bytes = std::vector<std::uint8_t>;
 
@@ -58,9 +62,12 @@ struct Config {
     std::string superframe_file;
     std::uint32_t file_max_mb = 100;
     std::optional<contribution::Endpoint> edi_connect;
-    std::string fm_input_file;
-    std::optional<contribution::Endpoint> fm_input_listen;
-    AudioFormat fm_format{};
+    input::Settings fm_input;
+    input::Settings dab_input;   // audio handed to the external encoder on its standard input
+    bool dab_input_is_fm = false;  // dab_input = fm: the same audio as the FM path
+    std::string dls_file;        // the title of what is playing, first line; read again when it changes
+    std::string label_out_file;  // the label that is on, for another program (an external encoder, RDS)
+    bool dry_run = false;        // --check: read files, open nothing
     std::string fm_output_file;
     std::string processor_file;  // station settings of the processor
     std::string preset_file;
@@ -73,9 +80,6 @@ struct Config {
 // Reads "key = value" lines. An empty string on success; otherwise `config` is left unchanged and the string names the line.
 inline std::string parse_config(std::string_view source, Config& config) {
     Config c;
-    c.fm_format.sample_rate_hz = 48000;
-    c.fm_format.channels = 2;
-    c.fm_format.format = SampleFormat::S16;
     for (const text::Line& line : text::lines_of(source)) {
         const std::string where = "line " + std::to_string(line.number) + ": ";
         std::string key;
@@ -86,6 +90,8 @@ inline std::string parse_config(std::string_view source, Config& config) {
         bool ok = true;
         unsigned long whole = 0;
         contribution::Endpoint endpoint;
+        input::Settings* in = key.rfind("fm_input", 0) == 0 ? &c.fm_input : key.rfind("dab_input", 0) == 0 ? &c.dab_input : nullptr;
+        const std::string option = in == nullptr ? std::string() : key.substr(key.find("input") + 5);
         if (key == "source") {
             ok = value == "off" || value == "silence" || value == "external";
             c.source = value == "off" ? Source::Off : value == "external" ? Source::External : Source::Silence;
@@ -113,15 +119,24 @@ inline std::string parse_config(std::string_view source, Config& config) {
         } else if (key == "edi_connect") {
             ok = contribution::parse_endpoint(value, endpoint);
             c.edi_connect = endpoint;
-        } else if (key == "fm_input") {
-            if (value.rfind("file:", 0) == 0 && value.size() > 5) {
-                c.fm_input_file = std::string(value.substr(5));
+        } else if (in != nullptr && option.empty()) {
+            if (key == "dab_input" && value == "fm") {
+                c.dab_input_is_fm = true;
             } else {
-                ok = value.rfind("tcp:", 0) == 0 && contribution::parse_endpoint(value.substr(4), endpoint);
-                c.fm_input_listen = endpoint;
+                ok = input::parse_spec(value, in->spec);
             }
-        } else if (key == "fm_input_format") {
-            ok = parse_sample_format(value, c.fm_format.format);
+        } else if (in != nullptr && option == "_format") {
+            ok = parse_sample_format(value, in->format.format);
+        } else if (in != nullptr && option == "_channels") {
+            ok = text::to_unsigned(value, 10, 2UL, whole) && whole >= 1;
+            in->format.channels = static_cast<unsigned>(whole);
+        } else if (in != nullptr && option == "_decoder") {
+            ok = value.size() <= 1024 && text::printable(value);
+            in->decoder = std::string(value);
+        } else if (key == "dls_file") {
+            c.dls_file = std::string(value);
+        } else if (key == "label_out_file") {
+            c.label_out_file = std::string(value);
         } else if (key == "fm_output_file") {
             c.fm_output_file = std::string(value);
         } else if (key == "processor_file") {
@@ -149,7 +164,14 @@ inline std::string parse_config(std::string_view source, Config& config) {
     if (c.source == Source::External && c.external_file.empty()) {
         return "source = external needs external_file";
     }
-    const bool fm_input = !c.fm_input_file.empty() || c.fm_input_listen.has_value();
+    const bool fm_input = c.fm_input.spec.kind != input::Kind::None;
+    const bool dab_input = c.dab_input.spec.kind != input::Kind::None || c.dab_input_is_fm;
+    if (dab_input && c.source != Source::External) {
+        return "dab_input needs source = external: the encoder of this service cannot code audio";
+    }
+    if (c.dab_input_is_fm && (!fm_input || c.dab_input.spec.kind != input::Kind::None)) {
+        return "dab_input = fm needs an fm_input";
+    }
     if (fm_input != !c.fm_output_file.empty()) {
         return "the FM path needs both fm_input and fm_output_file";
     }
@@ -230,11 +252,20 @@ public:
                 return "the external encoder must be enabled and have the same bit rate";
             }
         }
-        if (config.source == Source::Silence) {
-            std::string problem = load_pad();
+        feeds_encoder_ = config.source == Source::External &&
+                         (config.dab_input.spec.kind != input::Kind::None || config.dab_input_is_fm);
+        if (config.dab_input.spec.kind != input::Kind::None) {
+            dab_source_ = std::make_unique<input::Source>();
+            const std::string problem = dab_source_->open(config.dab_input, directory_, config.dry_run);
             if (!problem.empty()) {
-                return problem;
+                return "dab_input: " + problem;
             }
+        }
+        const std::string label_problem = load_pad();
+        if (!label_problem.empty()) {
+            return label_problem;
+        }
+        if (config.source == Source::Silence) {
             load_transport_id();
             if (!config.slides_dir.empty() && !std::filesystem::is_directory(path(config.slides_dir))) {
                 return "slides_dir is not a directory";
@@ -245,8 +276,17 @@ public:
 
     // One logical frame of each path. `now_ms` is any steady clock in milliseconds.
     void tick(std::int64_t now_ms) {
+        std::vector<float> fm_audio;
+        if (processor_ && !fm_source_->read(now_ms, kFmFramesPerTick, fm_audio)) {
+            ++fm_starved_;
+        }
+        if (frames_ % 5 == 0) {
+            update_label(now_ms);
+        }
         if (config_.source != Source::Off) {
-            if (pending_.empty()) {
+            if (feeds_encoder_) {
+                feed_encoder(now_ms, fm_audio);
+            } else if (pending_.empty()) {
                 if (config_.source == Source::Silence) {
                     make_super_frame();
                 } else {
@@ -265,7 +305,7 @@ public:
             }
         }
         if (processor_) {
-            process_fm();
+            process_fm(fm_audio);
         }
         ++frames_;
     }
@@ -280,8 +320,9 @@ public:
             << ",\"pad_inserted\":" << (pad_on_ ? "true" : "false") << ",\"pad_skipped\":" << pad_skipped_
             << ",\"slides_sent\":" << slides_ << ",\"slides_refused\":" << slides_refused_ << ",\"pad_errors\":" << pad_errors_
             << ",\"connected\":" << (sender_.connected() ? "true" : "false") << ",\"packets_dropped\":" << sender_.dropped()
-            << ",\"external_restarts\":" << external_restarts_ << "},\"fm\":{\"on\":" << (processor_ ? "true" : "false")
-            << ",\"starved_frames\":" << fm_starved_ << ",\"silent_frames\":" << fm_silent_ << ",\"peak\":" << fm_peak_
+            << ",\"external_restarts\":" << external_restarts_ << ",\"input\":" << input_status(dab_source_.get())
+            << "},\"label\":\"" << label_source_ << "\",\"fm\":{\"on\":" << (processor_ ? "true" : "false")
+            << ",\"starved_frames\":" << fm_starved_ << ",\"silent_frames\":" << fm_silent_ << ",\"peak\":" << fm_peak_ << ",\"input\":" << input_status(fm_source_.get())
             << "},\"output_errors\":" << superframes_.errors() + fm_output_.errors() << "}\n";
         return out.str();
     }
@@ -319,10 +360,24 @@ private:
         return true;
     }
 
-    // Reads pad_file when it is new or has changed. A damaged file keeps the label that was on.
+    static std::string input_status(const input::Source* source) {
+        if (source == nullptr) {
+            return "null";
+        }
+        std::ostringstream out;
+        out << "{\"kind\":\"" << source->kind_name() << "\",\"starved_frames\":" << source->starved()
+            << ",\"lost_packets\":" << source->lost_packets() << ",\"dropped_bytes\":" << source->dropped_bytes()
+            << ",\"restarts\":" << source->restarts() << "}";
+        return out.str();
+    }
+
+    // Reads pad_file when it is new or has changed. A damaged file keeps the settings and the label that were on.
     std::string load_pad() {
+        const bool titles = !config_.dls_file.empty() || config_.fm_input.spec.kind == input::Kind::Http ||
+                            config_.dab_input.spec.kind == input::Kind::Http;
         if (config_.pad_file.empty()) {
-            if (!config_.slides_dir.empty()) {
+            if (!pad_on_ && (titles || !config_.slides_dir.empty())) {
+                pad_settings_.dl_plus = titles;
                 pad_on_ = schedule_.configure(pad_settings_).empty();
             }
             return std::string();
@@ -339,7 +394,7 @@ private:
         pad_time_ = changed;
         pad::PadSettings settings;
         pad::Message message;
-        std::string problem = pad::parse_pad(text, settings, message);
+        const std::string problem = pad::parse_pad(text, settings, message);
         if (!problem.empty()) {
             return config_.pad_file + ": " + problem;
         }
@@ -348,10 +403,138 @@ private:
             pad_settings_ = settings;
             schedule_.configure(settings);
         }
-        problem = schedule_.label().set_message(message);
+        pad_message_ = message;
         pad_loaded_ = true;
         pad_on_ = true;
-        return problem;
+        return std::string();
+    }
+
+    // The first line of dls_file, cleaned; empty when there is no file or it says nothing.
+    std::string file_title() const {
+        if (config_.dls_file.empty()) {
+            return std::string();
+        }
+        std::ifstream in(path(config_.dls_file), std::ios::binary);
+        std::string line(512, '\0');
+        in.read(line.data(), static_cast<std::streamsize>(line.size()));
+        line.resize(static_cast<std::size_t>(in.gcount()));
+        return pad::clean_title(line.substr(0, line.find('\n')));
+    }
+
+    // The label of this moment: the title of a stream, else dls_file, else the text of pad_file. A stream title stays for ten
+    // seconds after the connection is lost.
+    void update_label(std::int64_t now_ms) {
+        if (!load_pad().empty()) {
+            ++pad_errors_;
+        }
+        std::string title;
+        if (dab_source_) {
+            title = pad::clean_title(dab_source_->title());
+        }
+        if (title.empty() && fm_source_) {
+            title = pad::clean_title(fm_source_->title());
+        }
+        if (!title.empty()) {
+            stream_title_ = title;
+            stream_title_ms_ = now_ms;
+        } else if (!stream_title_.empty() && now_ms - stream_title_ms_ < 10000) {
+            title = stream_title_;
+        }
+        const char* source = "stream";
+        if (title.empty()) {
+            title = file_title();
+            source = "file";
+        }
+        pad::Message message;
+        if (!title.empty()) {
+            if (title != item_) {
+                item_ = title;
+                item_toggle_ = !item_toggle_;
+            }
+            message = pad::title_message(title, pad_settings_.dl_plus, item_toggle_);
+        } else if (pad_loaded_) {
+            message = pad_message_;
+            source = "pad";
+        } else {
+            source = "none";
+        }
+        label_source_ = source;
+        if (pad_on_) {
+            if (!message.text.empty()) {
+                if (!schedule_.label().set_message(message).empty()) {
+                    ++pad_errors_;
+                }
+            } else if (!label_text_.empty()) {
+                schedule_.label().clear_display();
+            }
+        }
+        if (message.text != label_text_) {
+            label_text_ = message.text;
+            if (!config_.label_out_file.empty() && !config_.dry_run) {
+                replace_file(path(config_.label_out_file), label_text_ + "\n");
+            }
+        }
+    }
+
+    // Written aside and renamed, so a reader never sees half a file.
+    static bool replace_file(const std::string& target, const std::string& content) {
+        {
+            std::ofstream out(target + ".tmp", std::ios::binary | std::ios::trunc);
+            out << content;
+            if (!out) {
+                return false;
+            }
+        }
+        std::error_code error;
+        std::filesystem::rename(target + ".tmp", target, error);
+        return !error;
+    }
+
+    // 24 ms of audio to the external encoder as 16-bit PCM, and the super frames it has ready. Nothing blocks.
+    void feed_encoder(std::int64_t now_ms, const std::vector<float>& fm_audio) {
+        std::vector<float> audio;
+        if (dab_source_) {
+            dab_source_->read(now_ms, kFmFramesPerTick, audio);
+        } else {
+            audio = fm_audio;
+        }
+        if (!program_.running()) {
+            if (now_ms < restart_ms_) {
+                return;
+            }
+            restart_ms_ = now_ms + 2000;
+            if (started_) {
+                ++external_restarts_;
+            }
+            started_ = true;
+            frames_in_.clear();
+            to_encoder_.clear();
+            stream_ = std::make_unique<external::SuperFrameStream>(config_.bitrate_kbps);
+            if (!program_.start(external_settings_.command, directory_).empty()) {
+                return;
+            }
+        }
+        if (to_encoder_.size() < 192000) {  // a program that does not read loses audio, not the service its memory
+            const std::size_t step = config_.stereo ? 1 : 2;
+            for (std::size_t i = 0; i + step <= audio.size(); i += step) {
+                const float v = config_.stereo ? audio[i] : (audio[i] + audio[i + 1]) / 2.0F;
+                const auto s = static_cast<std::int32_t>(std::clamp(v * 32768.0F, -32768.0F, 32767.0F));
+                to_encoder_.push_back(static_cast<std::uint8_t>(s & 0xFF));
+                to_encoder_.push_back(static_cast<std::uint8_t>((s >> 8) & 0xFF));
+            }
+        }
+        const std::size_t taken = program_.write(to_encoder_.data(), to_encoder_.size());
+        to_encoder_.erase(to_encoder_.begin(), to_encoder_.begin() + static_cast<std::ptrdiff_t>(taken));
+        frames_in_.clear();
+        program_.read(frames_in_, 65536);
+        std::vector<Bytes> ready;
+        stream_->push(frames_in_.data(), frames_in_.size(), ready);
+        for (const Bytes& frame : ready) {
+            split(frame);
+        }
+        while (pending_.size() > 250) {  // six seconds: an encoder that runs ahead is cut back
+            pending_.pop_front();
+        }
     }
 
     void load_transport_id() {
@@ -411,9 +594,6 @@ private:
 
     // Five logical frames of silent DAB+ audio with the PAD of this moment.
     void make_super_frame() {
-        if (!config_.pad_file.empty() && !load_pad().empty()) {
-            ++pad_errors_;
-        }
         if (pad_on_ && !config_.slides_dir.empty() && schedule_.pending_groups() == 0) {
             queue_slide();
         }
@@ -498,18 +678,10 @@ private:
                 return config_.preset_file + ": " + problem;
             }
         }
-        if (!config_.fm_input_file.empty()) {
-            std::string data;
-            if (!read_file(path(config_.fm_input_file), data) || data.size() < frame_bytes(config_.fm_format)) {
-                return "cannot read " + config_.fm_input_file;
-            }
-            fm_file_.assign(data.begin(), data.end());
-            fm_file_.erase(fm_file_.end() - static_cast<std::ptrdiff_t>(fm_file_.size() % frame_bytes(config_.fm_format)), fm_file_.end());
-        } else {
-            listener_ = std::make_unique<contribution::TcpListener>();
-            if (!listener_->open(*config_.fm_input_listen)) {
-                return "cannot listen for the FM input";
-            }
+        fm_source_ = std::make_unique<input::Source>();
+        const std::string input_problem = fm_source_->open(config_.fm_input, directory_, config_.dry_run);
+        if (!input_problem.empty()) {
+            return "fm_input: " + input_problem;
         }
         if (!fm_output_.open(path(config_.fm_output_file), limit)) {
             return "cannot write " + config_.fm_output_file;
@@ -519,30 +691,7 @@ private:
     }
 
     // 24 ms of audio through the processor. Audio that is missing is silence.
-    void process_fm() {
-        const std::size_t need = kFmFramesPerTick * frame_bytes(config_.fm_format);
-        Bytes data;
-        if (!fm_file_.empty()) {
-            while (data.size() < need) {
-                const std::size_t take = std::min(need - data.size(), fm_file_.size() - fm_at_);
-                const auto from = fm_file_.begin() + static_cast<std::ptrdiff_t>(fm_at_);
-                data.insert(data.end(), from, from + static_cast<std::ptrdiff_t>(take));
-                fm_at_ = (fm_at_ + take) % fm_file_.size();
-            }
-        } else {
-            listener_->poll(fm_buffer_, need * 20);  // at most half a second waits; the rest stays in the socket
-            if (fm_buffer_.size() >= need) {
-                data.assign(fm_buffer_.begin(), fm_buffer_.begin() + static_cast<std::ptrdiff_t>(need));
-                fm_buffer_.erase(fm_buffer_.begin(), fm_buffer_.begin() + static_cast<std::ptrdiff_t>(need));
-            } else {
-                data.assign(need, 0);
-                ++fm_starved_;
-            }
-        }
-        std::vector<float> samples;
-        if (!decode_audio(config_.fm_format, data.data(), data.size(), samples)) {
-            samples.assign(kFmFramesPerTick * 2, 0.0F);
-        }
+    void process_fm(const std::vector<float>& samples) {
         const bool silent = std::all_of(samples.begin(), samples.end(), [](float v) { return v > -0.001F && v < 0.001F; });
         fm_silent_ = silent ? fm_silent_ + 1 : 0;
         std::vector<float> out;
@@ -576,11 +725,24 @@ private:
     std::int64_t restart_ms_ = 0;
 
     std::unique_ptr<FmProcessor> processor_;
-    std::unique_ptr<contribution::TcpListener> listener_;
+    std::unique_ptr<input::Source> fm_source_;
     RollingFile fm_output_;
-    Bytes fm_file_;
-    Bytes fm_buffer_;
-    std::size_t fm_at_ = 0;
+
+    std::unique_ptr<input::Source> dab_source_;
+    bool feeds_encoder_ = false;
+    bool started_ = false;
+    io::PipeProcess program_;  // the external encoder when audio is handed to it
+    std::unique_ptr<external::SuperFrameStream> stream_;
+    Bytes to_encoder_;
+    Bytes frames_in_;
+
+    pad::Message pad_message_;  // what pad_file says
+    std::string label_text_;
+    const char* label_source_ = "none";
+    std::string stream_title_;
+    std::int64_t stream_title_ms_ = 0;
+    std::string item_;
+    bool item_toggle_ = true;
 
     std::uint64_t frames_ = 0;
     std::uint64_t frames_sent_ = 0;
