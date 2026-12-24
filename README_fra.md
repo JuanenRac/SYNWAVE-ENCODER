@@ -45,7 +45,7 @@ GPL-3.0-or-later - see LICENSE
 | Technologies | C++20 |
 | Cible | Linux sur le module de calcul |
 | Licence | GPL-3.0-or-later |
-| Tests | 31 (`ctest`) |
+| Tests | 32 (`ctest`) |
 
 ## 📡 De quoi il s'agit
 
@@ -59,7 +59,7 @@ SYNWAVE est un projet d'émetteur-excitateur numérique FM (87-108 MHz) et DAB (
   <img src="images/architecture.svg" alt="Architecture" width="100%">
 </p>
 
-Il reçoit les échantillons de SYNWAVE-MEDIA et remet les trames à SYNWAVE-MUX. L'équipement n'inclut aucun codec DAB+ : le multiplex DAB arrive déjà codé (ETI ou EDI) et chaque utilisateur peut ajouter un encodeur DAB+. Un processeur audio multibande pour la FM est écrit sous forme de bibliothèque et n'a tourné que sur un ordinateur.
+Il reçoit les échantillons de SYNWAVE-MEDIA et remet les trames à SYNWAVE-MUX. L'audio DAB+ peut être codé par son propre encodeur AAC LC ou par un encodeur externe, et un multiplex peut aussi arriver déjà codé (ETI ou EDI). Un processeur audio multibande pour la FM est écrit sous forme de bibliothèque et n'a tourné que sur un ordinateur.
 
 ### Périmètre de la première étape de laboratoire
 
@@ -106,10 +106,10 @@ Non fait : plus d'un sous-champ de données par champ, la conversion d'autres ca
 
 - Entrée audio : PCM entrelacé (16 bits, 24 bits, flottant 32 bits ; mono ou stéréo) converti en flottants, les fréquences d'échantillonnage admises venant d'un texte de configuration.
 - Chemin FM : préaccentuation de 50 us (par défaut) ou 75 us, ou aucune, à 96 kHz ou plus ; un audio à une autre fréquence doit d'abord être rééchantillonné.
-- DAB+ : un modèle de données d'ensemble, de services, de composants et de texte d'étiquette dynamique, avec validation et lecteur de texte, la mise en supertrames audio d'unités d'accès déjà codées, et l'étiquette dynamique avec balises DL Plus en données associées au programme. Pas de codage audio DAB+.
+- DAB+ : un modèle de données d'ensemble, de services, de composants et de texte d'étiquette dynamique, avec validation et lecteur de texte, la mise en supertrames audio d'unités d'accès déjà codées, et l'étiquette dynamique avec balises DL Plus en données associées au programme. Codage audio en AAC LC (sans HE-AAC ni stéréo paramétrique).
 - Un processeur audio multibande pour la FM (entrée 48 kHz, sortie 192 kHz), sous forme de bibliothèque essayée sur des signaux synthétiques.
-- Un registre de codecs en C++ qui indique qu'aucun codec n'est encore disponible, et l'interface de codec enfichable décrite plus haut. Il n'y a pas de codec audio réel.
-- Un service fait fonctionner les deux voies : des supertrames DAB+ avec un son muet ou issu d'un encodeur externe choisi par l'utilisateur, avec étiquette dynamique et diaporama, vers un fichier ou en EDI sur TCP. Les premiers étages d'un encodeur AAC maison existent et ne codent pas encore de son.
+- Un encodeur AAC LC propre au projet code l'audio pour le DAB+ (`source = aac` dans le service, à 48 kHz). Il n'a pas encore le HE-AAC ni la stéréo paramétrique : il vise environ 96 kbit/s et plus en stéréo ; il a été vérifié avec des décodeurs logiciels, ni à l'oreille ni avec un récepteur. L'AAC peut exiger une licence de brevets (`docs/CODEC_STAGES.md`).
+- Un service fait fonctionner les deux voies : des supertrames DAB+ avec un son muet ou issu d'un encodeur externe choisi par l'utilisateur, avec étiquette dynamique et diaporama, vers un fichier ou en EDI sur TCP.
 - `synwave-dabframes` met un fichier d'unités d'accès, traitées comme des octets opaques, en supertrames DAB+ pour SYNWAVE-MUX et les vérifie ; il y a aussi une couche de trames pour l'audio DAB classique (MPEG Layer II). Aucun des deux ne code de l'audio. Il peut aussi placer le label dynamique et le diaporama MOT dans ces supertrames (non essayé avec un récepteur).
 
 Tous les réglages viennent de textes de configuration, voir `docs/examples/`. Tout tourne sur une machine hôte avec des données synthétiques ; rien n'a encore tourné sur du matériel SYNWAVE.

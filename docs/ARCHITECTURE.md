@@ -2,7 +2,7 @@
 
 The encoding engines of SYNWAVE, developed by the project.
 
-It takes samples from SYNWAVE-MEDIA and hands frames to SYNWAVE-MUX. The equipment includes no DAB+ codec: a DAB multiplex arrives already coded (ETI or EDI) and each user can add a DAB+ encoder. A multiband audio processor for FM is written as a library and has only run on a computer.
+It takes samples from SYNWAVE-MEDIA and hands frames to SYNWAVE-MUX. DAB+ audio can be coded by its own AAC LC encoder or by an external encoder, and a multiplex can also arrive already coded (ETI or EDI). A multiband audio processor for FM is written as a library and has only run on a computer.
 
 Flow: SYNWAVE-MEDIA (samples) -> SYNWAVE-ENCODER (codec registry) -> SYNWAVE-MUX (frames).
 
@@ -61,8 +61,8 @@ An external encoder that runs as a program of its own, and an AAC LC encoder of 
 - FM path: pre-emphasis of 50 us (default) or 75 us, or none, working at 96 kHz or more; audio at another rate has to be resampled first.
 - DAB+: a data model of ensemble, services, components and dynamic label text, with validation and a text reader, the packing of already coded access units into audio super frames, and the dynamic label with DL Plus tags as programme associated data. Audio coding in AAC LC (no HE-AAC or parametric stereo).
 - A multiband FM audio processor (48 kHz in, 192 kHz out), as a library tried on synthetic signals.
-- An AAC LC encoder of its own, usable through the service and the pluggable codec interface; see `docs/CODEC_STAGES.md` for its limits and the patent note.
-- A service runs both paths: DAB+ super frames with silent audio, with its own AAC LC encoder or from an external encoder chosen by the user, with dynamic label and slideshow, to a file or as EDI over TCP.
+- An AAC LC encoder of its own codes audio for DAB+ (`source = aac` in the service, at 48 kHz). It has no HE-AAC or parametric stereo yet, so it is meant for about 96 kbit/s and up in stereo; it was checked with software decoders, not by ear or with a receiver. AAC may need a patent licence (`docs/CODEC_STAGES.md`).
+- A service runs both paths: DAB+ super frames with silent audio or from an external encoder chosen by the user, with dynamic label and slideshow, to a file or as EDI over TCP.
 - `synwave-dabframes` packs a file of access units, taken as opaque bytes, into DAB+ super frames for SYNWAVE-MUX and checks them; there is also a frame layer for classic DAB audio (MPEG Layer II). Neither codes audio. It can also put the dynamic label and the MOT slideshow into those super frames (not tried with a receiver).
 
 All settings come from configuration texts, see `docs/examples/`. Everything runs on a host with synthetic data; nothing has run on SYNWAVE hardware.

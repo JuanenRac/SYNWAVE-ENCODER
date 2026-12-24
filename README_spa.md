@@ -45,7 +45,7 @@ GPL-3.0-or-later - see LICENSE
 | Tecnología | C++20 |
 | Destino | Linux en el módulo de cómputo |
 | Licencia | GPL-3.0-or-later |
-| Pruebas | 31 (`ctest`) |
+| Pruebas | 32 (`ctest`) |
 
 ## 📡 Qué es
 
@@ -59,7 +59,7 @@ SYNWAVE es un proyecto de transmisor y excitador digital FM (87-108 MHz) y DAB (
   <img src="images/architecture.svg" alt="Arquitectura" width="100%">
 </p>
 
-Toma las muestras de SYNWAVE-MEDIA y entrega las tramas a SYNWAVE-MUX. El equipo no incluye códec DAB+: el múltiplex DAB llega ya codificado (ETI o EDI) y cada usuario puede añadir un codificador DAB+. Hay escrito un procesador de audio multibanda para FM, como biblioteca, que solo se ha ejecutado en un ordenador.
+Toma las muestras de SYNWAVE-MEDIA y entrega las tramas a SYNWAVE-MUX. El audio DAB+ lo puede codificar su propio codificador AAC LC o uno externo, y el múltiplex también puede llegar ya codificado (ETI o EDI). Hay escrito un procesador de audio multibanda para FM, como biblioteca, que solo se ha ejecutado en un ordenador.
 
 ### Alcance del primer paso de laboratorio
 
@@ -106,10 +106,10 @@ Sin hacer: más de un subcampo de datos por campo, la conversión de otros carac
 
 - Entrada de audio: PCM entrelazado (16 bits, 24 bits, 32 bits en coma flotante; mono o estéreo) convertido a flotantes, con las frecuencias de muestreo admitidas tomadas de un texto de configuración.
 - Camino FM: preénfasis de 50 us (por defecto) o 75 us, o ninguno, que trabaja a 96 kHz o más; el audio con otra frecuencia debe remuestrearse antes.
-- DAB+: un modelo de datos de múltiplex, servicios, componentes y texto de etiqueta dinámica, con validación y lector de texto, el empaquetado de unidades de acceso ya codificadas en supertramas de audio y la etiqueta dinámica con marcas DL Plus como datos asociados al programa. Sin codificación de audio DAB+.
+- DAB+: un modelo de datos de múltiplex, servicios, componentes y texto de etiqueta dinámica, con validación y lector de texto, el empaquetado de unidades de acceso ya codificadas en supertramas de audio y la etiqueta dinámica con marcas DL Plus como datos asociados al programa. Codificación de audio en AAC LC (sin HE-AAC ni estéreo paramétrico).
 - Un procesador de audio multibanda para FM (entrada a 48 kHz, salida a 192 kHz), como biblioteca probada con señales sintéticas.
-- Un registro de códecs en C++ que informa de que todavía no hay ninguno, y la interfaz de códec enchufable descrita arriba. No hay ningún códec de audio real.
-- Un servicio ejecuta las dos vías: supertramas DAB+ con audio en silencio o de un codificador externo elegido por el usuario, con etiqueta dinámica y diapositivas, a un fichero o como EDI por TCP. Existen las primeras etapas de un codificador AAC propio, que aún no codifica audio.
+- Un codificador AAC LC propio codifica el audio para DAB+ (`source = aac` en el servicio, a 48 kHz). Todavía no tiene HE-AAC ni estéreo paramétrico, así que está pensado para unos 96 kbit/s o más en estéreo; se ha comprobado con decodificadores por software, no de oído ni con un receptor. AAC puede requerir una licencia de patentes (`docs/CODEC_STAGES.md`).
+- Un servicio ejecuta las dos vías: supertramas DAB+ con audio en silencio o de un codificador externo elegido por el usuario, con etiqueta dinámica y diapositivas, a un fichero o como EDI por TCP.
 - `synwave-dabframes` empaqueta un fichero de unidades de acceso, tratadas como bytes opacos, en supertramas DAB+ para SYNWAVE-MUX y las comprueba; hay además una capa de tramas para el audio DAB clásico (MPEG Layer II). Ninguno codifica audio. También puede meter la etiqueta dinámica y el pase de diapositivas MOT en esas supertramas (sin probar con un receptor).
 
 Todos los ajustes salen de textos de configuración, véase `docs/examples/`. Todo se ejecuta en un equipo anfitrión con datos sintéticos; nada se ha ejecutado en hardware SYNWAVE.
