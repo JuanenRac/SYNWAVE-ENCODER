@@ -1,7 +1,8 @@
 # DAB+ audio coding: what exists and what does not
 
 DAB+ audio is HE-AAC v2 with a transform of 960 samples, carried in audio super frames (ETSI TS 102 563). SYNWAVE-ENCODER
-**cannot code audio yet**. It has two things on the way there.
+**cannot code audio yet**. It has two things on the way there: an input for an external encoder and
+the first stages of an encoder of its own.
 
 ## An external encoder
 
@@ -12,21 +13,63 @@ Reed-Solomon bytes) before it is accepted; damaged data is dropped, not repaired
 of the program you use are yours to check. No real encoder has been tried with this input, only a stand-in process in the
 host test. An encoder that sends its output as EDI can instead reach the multiplex through the EDI input of SYNWAVE-MUX.
 
-## An encoder of our own, by stages
+## What is here, and how it is checked
 
-`include/synwave/aac_stages.hpp` is written from the standards, without code of other encoders.
+| Part | File | Checked by | Not checked |
+|---|---|---|---|
+| DAB+ audio super frame: header, Fire code, AU CRC, RS(120, 110), 8 to 192 kbit/s | `dabplus_superframe.hpp` | Known answers, polynomial checks, round trip, damaged input | No receiver or decoder outside this repository |
+| Dynamic label and DL Plus in X-PAD | `dab_pad.hpp` | Known answer, read back as a receiver would | No receiver |
+| MOT slideshow (header mode) | `mot.hpp` | Known answer of the header group, read back | No receiver; the multiplex must signal it |
+| External DAB+ encoder input | `external_encoder.hpp` | A stand-in process | No real encoder |
+| Access units of silence | `aac_stages.hpp` | Known answers, a syntax reader of the test | No AAC decoder |
+| Filter bank: MDCT of 960 and 120, sine and Kaiser-Bessel derived windows, four window sequences, block switching | `aac_filterbank.hpp` | Against the definition and perfect reconstruction | No decoder; block switching thresholds not tuned by listening |
+| Quantiser with a scale factor | `aac_stages.hpp` | Error of dequantised values | No rate loop |
 
-| Stage | State |
-|---|---|
-| Access units of silence, AAC LC syntax, 960 samples, any size | Done; read back only by the test of this repository |
-| Transform (MDCT of 960 coefficients, sine window) and its inverse | Done, on its own |
-| Quantiser with a scale factor | Done, on its own |
-| Huffman coding of spectrum and scale factors, scale factor bands | Not started: needs the tables of ISO/IEC 14496-3 |
-| Psychoacoustic model, bit allocation, block switching, noise shaping | Not started |
-| Spectral band replication (SBR) and parametric stereo (PS) | Not started |
+The test vectors are in the host tests (`tests/test_dabplus_superframe.cpp`, `tests/test_dab_pad.cpp`, `tests/test_mot.cpp`,
+`tests/test_aac_stages.cpp`).
 
-Nothing has been compared with another encoder, and no decoder or receiver outside this repository has read these access
-units. Until the Huffman stage exists the result can only be silence.
+## An encoder of our own: what is missing
+
+`include/synwave/aac_stages.hpp` and `include/synwave/aac_filterbank.hpp` are written from the standards, without code of
+other encoders. **No sound can be coded yet.**
+
+AAC LC, in the order it has to be written ("tables" means numbers printed in ISO/IEC 14496-3, subpart 4):
+
+| # | Missing | Needs tables |
+|---|---|---|
+| 1 | Scale factor band offsets for 960 and 120 samples at the DAB+ core rates (48, 32, 24 and 16 kHz) | Yes |
+| 2 | Huffman code books 1 to 11 for the spectrum, with the escape of book 11 | Yes |
+| 3 | Huffman code book of the scale factor differences | Yes |
+| 4 | Section data: choice of the code book of each band and its run lengths | No |
+| 5 | `ics_info`, window groups and the interleaving of short blocks | No |
+| 6 | Psychoacoustic model: masking thresholds, spreading, threshold in quiet, pre-echo control | No (own design) |
+| 7 | Rate and distortion loop: scale factors and global gain that fit the bytes of each access unit, bit reservoir | No |
+| 8 | Mid/side stereo decision and its mask | No |
+| 9 | `individual_channel_stream`, `channel_pair_element`, PAD and fill elements together in an access unit of exact size | No |
+| 10 | Temporal noise shaping (optional for a first version) | Yes (coefficient quantisation is by formula; band limits are tables) |
+| 11 | Input: framing of 960 samples, resampling to the core rate, low-pass | No |
+| 12 | Connection to the service (`source`) and to the codec interface | No |
+
+HE-AAC (spectral band replication), needed for the usual DAB+ bit rates:
+
+| # | Missing | Needs tables |
+|---|---|---|
+| 13 | Complex QMF analysis bank of 64 bands and the 2:1 down-sampler for the core | Yes (window) |
+| 14 | Time and frequency grid, envelope and noise floor estimation, tonality, inverse filtering modes | No (own design) |
+| 15 | SBR frequency band tables (computed from the header), delta coding of envelopes and noise | No |
+| 16 | SBR Huffman code books | Yes |
+| 17 | `sbr_header`, `sbr_data` in the extension payload of the fill element, explicit signalling in the DAB+ header | No |
+
+HE-AAC v2 (parametric stereo):
+
+| # | Missing | Needs tables |
+|---|---|---|
+| 18 | Hybrid filter bank, inter-channel intensity and coherence, mono down-mix | Yes (filters) |
+| 19 | PS parameter coding and its extension in the SBR data | Yes (Huffman) |
+
+The tables are not in this repository. They have to be taken from the text of the standard and checked (each Huffman book is a
+complete prefix code, which catches most copying mistakes), never from the code of another encoder or decoder. A first AAC LC
+version also needs a decoder to check it against: this project uses its own, written from the same text.
 
 ## Patents
 

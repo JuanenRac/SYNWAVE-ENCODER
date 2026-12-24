@@ -76,6 +76,15 @@ int main() {
     const std::string check_text = "123456789";
     CHECK(au_crc(reinterpret_cast<const std::uint8_t*>(check_text.data()), check_text.size()) == 0xD64E);
 
+    // Known answers, computed apart from the code under test.
+    const std::vector<std::uint8_t> nine = {1, 2, 3, 4, 5, 6, 7, 8, 9};
+    CHECK(fire_code(nine.data(), nine.size()) == 0x38D4);
+    std::array<std::uint8_t, kRsData> ramp{};
+    for (std::size_t i = 0; i < ramp.size(); ++i) {
+        ramp[i] = static_cast<std::uint8_t>(i);
+    }
+    CHECK((rs_parity(ramp) == std::array<std::uint8_t, kRsParity>{0xA2, 0x8A, 0x69, 0x0C, 0xEA, 0x30, 0xBD, 0xD4, 0xA3, 0x5C}));
+
     AudioParams p;
     CHECK(access_units(p) == 3 && first_au_start(3) == 6);
     CHECK(subchannel_index(64) == 8 && subchannel_index(0) == 0 && subchannel_index(12) == 0 && subchannel_index(200) == 0);

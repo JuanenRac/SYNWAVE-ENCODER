@@ -12,15 +12,14 @@
 #include <cstdlib>
 #include <vector>
 
+#include "synwave/aac_filterbank.hpp"
+
 namespace synwave::encoder::aac {
 
 // The first stages of an AAC encoder of SYNWAVE's own for DAB+ (the AAC syntax of ISO/IEC 14496-3, 960 samples for each
-// access unit). THIS IS NOT AN AUDIO ENCODER YET: it makes access units that carry silence, and it has the transform and the
+// access unit). THIS IS NOT AN AUDIO ENCODER YET: it makes access units that carry silence, and it has the filter bank and the
 // quantiser on their own. There is no Huffman coding, no psychoacoustic model, no SBR and no parametric stereo, so no sound
 // can be coded with it. HE-AAC may be covered by patents: see docs/CODEC_STAGES.md.
-
-constexpr std::size_t kFrameSamples = 960;
-constexpr double kPi = 3.141592653589793238462643383279502884;
 
 class BitWriter {
 public:
@@ -113,41 +112,30 @@ inline std::vector<std::uint8_t> silent_access_unit(bool stereo, std::size_t siz
 // The sine window of 2 * 960 samples.
 inline double window(std::size_t n) { return std::sin(kPi * (static_cast<double>(n) + 0.5) / (2.0 * kFrameSamples)); }
 
-// The forward transform of one long window: 1920 samples (the previous 960 and the new 960) to 960 coefficients, the sine
-// window applied. Written from the definition and slow. Empty for another length.
+// The forward transform of one long window with the sine shape: 1920 samples (the previous 960 and the new 960) to 960
+// coefficients. Empty for another length. The filter bank with its window sequences is in aac_filterbank.hpp.
 inline std::vector<double> mdct(const std::vector<double>& samples) {
-    constexpr std::size_t length = 2 * kFrameSamples;
-    if (samples.size() != length) {
+    if (samples.size() != 2 * kFrameSamples) {
         return {};
     }
-    const double offset = (kFrameSamples + 1) / 2.0;
-    std::vector<double> out(kFrameSamples);
-    for (std::size_t k = 0; k < kFrameSamples; ++k) {
-        double sum = 0.0;
-        for (std::size_t n = 0; n < length; ++n) {
-            sum += samples[n] * window(n) *
-                   std::cos(2.0 * kPi / length * (static_cast<double>(n) + offset) * (static_cast<double>(k) + 0.5));
-        }
-        out[k] = 2.0 * sum;
+    std::vector<double> windowed(samples);
+    for (std::size_t n = 0; n < windowed.size(); ++n) {
+        windowed[n] *= window(n);
     }
+    std::vector<double> out(kFrameSamples);
+    detail::tables().long_transform.forward(windowed.data(), out.data());
     return out;
 }
 
 // The inverse, windowed: 1920 samples to add to those of the neighbouring frames, half over half.
 inline std::vector<double> imdct(const std::vector<double>& coefficients) {
-    constexpr std::size_t length = 2 * kFrameSamples;
     if (coefficients.size() != kFrameSamples) {
         return {};
     }
-    const double offset = (kFrameSamples + 1) / 2.0;
-    std::vector<double> out(length);
-    for (std::size_t n = 0; n < length; ++n) {
-        double sum = 0.0;
-        for (std::size_t k = 0; k < kFrameSamples; ++k) {
-            sum += coefficients[k] *
-                   std::cos(2.0 * kPi / length * (static_cast<double>(n) + offset) * (static_cast<double>(k) + 0.5));
-        }
-        out[n] = window(n) * 2.0 / length * sum;
+    std::vector<double> out(2 * kFrameSamples);
+    detail::tables().long_transform.inverse(coefficients.data(), out.data());
+    for (std::size_t n = 0; n < out.size(); ++n) {
+        out[n] *= window(n);
     }
     return out;
 }
