@@ -77,7 +77,7 @@ FM seulement, une porteuse, pas d'amplificateur de puissance. Le travail commenc
 - `CodecCatalog` : crée un codec configuré par son nom à partir des fabriques qui y sont enregistrées. Le nom `none` (par défaut) ne crée rien.
 - `parse_codec_selection()` : lit le nom du codec, `allow_test_codecs` et les valeurs de `CodecConfig` dans un texte de configuration ; voir `docs/examples/codec.conf`. Toutes les valeurs sont dans le fichier, aucune dans le code.
 
-Un greffon implémente `Codec`, enregistre une fabrique dans le catalogue et se choisit avec `codec = <nom>`. Rien de tout cela n'a tourné avec un codec réel ni sur du matériel SYNWAVE.
+Un greffon implémente `Codec`, enregistre une fabrique dans le catalogue et se choisit avec `codec = <nom>`. L'encodeur AAC de ce dépôt est aussi proposé comme un tel greffon, essayé avec des tests sur PC ; rien de tout cela n'a tourné sur du matériel SYNWAVE.
 
 ### Processeur audio multibande FM
 
@@ -85,7 +85,7 @@ Un greffon implémente `Codec`, enregistre une fabrique dans le catalogue et se 
 
 ### Supertrame audio DAB+
 
-`include/synwave/dabplus_superframe.hpp` range les unités d'accès de 120 ms d'audio dans la supertrame de l'ETSI TS 102 563 : l'en-tête (paramètres audio, positions des unités d'accès et code Fire), chaque unité d'accès avec son CRC et les octets de contrôle Reed-Solomon RS(120, 110) avec entrelacement virtuel, 120 octets pour chaque tranche de 8 kbit/s du sous-canal. Les unités d'accès doivent totaliser `au_payload_bytes()`, un greffon de codec doit donc les dimensionner en conséquence. `read_super_frame` vérifie et déballe, sans corriger les erreurs. La construction prend les unités d'accès telles quelles, les données associées au programme doivent donc déjà s'y trouver. Pas essayé avec un codec ni un récepteur réels.
+`include/synwave/dabplus_superframe.hpp` range les unités d'accès de 120 ms d'audio dans la supertrame de l'ETSI TS 102 563 : l'en-tête (paramètres audio, positions des unités d'accès et code Fire), chaque unité d'accès avec son CRC et les octets de contrôle Reed-Solomon RS(120, 110) avec entrelacement virtuel, 120 octets pour chaque tranche de 8 kbit/s du sous-canal. Les unités d'accès doivent totaliser `au_payload_bytes()`, un greffon de codec doit donc les dimensionner en conséquence. `read_super_frame` vérifie et déballe, sans corriger les erreurs. La construction prend les unités d'accès telles quelles, les données associées au programme doivent donc déjà s'y trouver. Avec l'encodeur AAC de ce dépôt, le récepteur logiciel dablin l'a décodé en CI ; pas essayé avec un récepteur radio.
 
 ### Données associées au programme : étiquette dynamique et DL Plus
 
@@ -96,7 +96,7 @@ Un greffon implémente `Codec`, enregistre une fabrique dans le catalogue et se 
 - `data_stream_element` enveloppe un champ PAD comme premier élément d'une unité d'accès DAB+ (ETSI TS 102 563, article 5.4). Le greffon de codec doit lui laisser de la place, et le PAD d'une unité d'accès appartient à l'audio de la suivante.
 - Les réglages et l'étiquette viennent d'un texte, voir `docs/examples/pad.conf`.
 
-Non fait : plus d'un sous-champ de données par champ, la conversion d'autres caractères vers EBU Latin et la signalisation de l'application dans le FIC, qui revient au multiplexeur. Pas essayé avec un récepteur ni un analyseur externe.
+Non fait : plus d'un sous-champ de données par champ et la signalisation de l'application dans le FIC, qui revient au multiplexeur. Le texte a été relu en CI par le récepteur logiciel de SYNWAVE-TOOLS, pas par un récepteur radio.
 
 ### Entrées audio, EDI et données de programme
 
