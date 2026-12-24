@@ -299,7 +299,12 @@ inline double residual(const std::vector<Analysis::Column>& x, std::size_t k) {
     if (r00 <= 0.0 || r11 <= 0.0) {
         return 1.0;
     }
-    const double det = r11 * r22 - std::norm(r12) * (1.0 - 1e-6);
+    // A little is added to the diagonal: the two past columns of a sinusoid say the same, and the equations have no single
+    // answer without it.
+    const double load = 1e-6 * (r11 + r22);
+    r11 += load;
+    r22 += load;
+    const double det = r11 * r22 - std::norm(r12);
     if (det <= 0.0) {
         return std::clamp(1.0 - std::norm(r01) / (r00 * r11), 0.0, 1.0);
     }

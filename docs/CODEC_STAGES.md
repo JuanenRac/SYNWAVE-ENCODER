@@ -40,7 +40,8 @@ build/synwave-aacenc --bitrate 64 --sbr on --channels 2 --in audio.raw --out pro
 - `tools/sbr_check.py` codes generated signals with SBR and decodes them with libfaad2: below the crossover it compares the
   waveform, above it the energy in bands of 750 Hz, and the timing of both halves. **Not a listening test.** With broad
   signals the level above the crossover comes back within about 1 dB; with hits over steady tones the decoder gives it
-  about 2.5 dB lower.
+  about 2.5 dB lower, and where the low band is little more than a few pure tones under a noisy high band, several dB lower (the
+  limiter of the decoder, left as it is by default).
 - `tools/chain_check.py` sends two tones through the service, the multiplexer of SYNWAVE-MUX and an ETI(NI) file into the
   dablin receiver, which must give the tones back and report no damaged data, with AAC LC and with HE-AAC, where a band of
   noise above the crossover must come back too. This is a software receiver, not a radio.

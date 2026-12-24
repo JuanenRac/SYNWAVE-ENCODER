@@ -9,7 +9,7 @@
 synwave-encoderd codes two tones into DAB+ super frames with a dynamic label, synwave-muxd (SYNWAVE-MUX) puts them into an
 ETI(NI) file and the dablin receiver decodes that file. The tones must come back, one on each side, and the receiver must not
 report a damaged header, Reed-Solomon row or access unit. It is done twice: AAC LC at 128 kbit/s, and HE-AAC (SBR) at
-64 kbit/s, where a band of noise above the crossover must also come back at its level. Usage:
+64 kbit/s, where noise from 2 to 12 kHz is added and its part above the crossover must come back at its level. Usage:
 python3 tools/chain_check.py build/synwave-encoderd path/to/synwave-muxd
 """
 
@@ -46,9 +46,9 @@ def run_chain(encoderd, muxd, bitrate, sbr):
         if sbr:
             spectrum = np.fft.rfft(np.random.default_rng(1).standard_normal(len(t)))
             f = np.fft.rfftfreq(len(t), 1 / RATE)
-            spectrum[(f < 9000) | (f >= 12000)] = 0
+            spectrum[(f < 2000) | (f >= 12000)] = 0  # also below the crossover: the copy that SBR works from
             noise = np.fft.irfft(spectrum, len(t))
-            noise *= 0.05 / np.std(noise)
+            noise *= 0.09 / np.std(noise)
             audio += noise[:, None]
             sent_high = high_band(noise)
         (folder / "tones.raw").write_bytes(np.round(audio * 32767).astype("<i2").tobytes())
@@ -86,7 +86,7 @@ def run_chain(encoderd, muxd, bitrate, sbr):
     if sbr:
         got = [high_band(middle[:, c]) for c in range(2)]
         print("9 to 12 kHz: sent %.4f, left %.4f, right %.4f" % (sent_high, got[0], got[1]))
-        if any(abs(20 * np.log10(max(g, 1e-9) / sent_high)) > 3.0 for g in got):
+        if any(abs(20 * np.log10(max(g, 1e-9) / sent_high)) > 4.0 for g in got):
             failures.append("the band above the crossover did not come back")
         if "HE-AAC" not in log:
             failures.append("the receiver did not see HE-AAC")

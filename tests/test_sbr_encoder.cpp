@@ -75,6 +75,35 @@ int test_downsampler() {
     return 0;
 }
 
+// What is left of a subband after its past: nothing for a steady sinusoid, a good part of it for noise.
+int test_tonality() {
+    const sbr::Analysis bank;
+    std::vector<sbr::Analysis::Column> tone;
+    std::vector<sbr::Analysis::Column> noise;
+    std::vector<float> x(sbr::kWindow + 64 * sbr::kColumns);
+    for (std::size_t n = 0; n < x.size(); ++n) {
+        x[n] = static_cast<float>(0.4 * std::sin(2.0 * sbr::kPiSbr * 1000.0 * static_cast<double>(n) / 48000.0));
+    }
+    for (std::size_t c = 0; c < sbr::kColumns; ++c) {
+        tone.push_back(bank.column(x.data() + 64 * c));
+    }
+    unsigned state = 3;
+    for (float& v : x) {
+        state = state * 1103515245U + 12345U;
+        v = static_cast<float>((state >> 16) % 2001) / 1000.0F - 1.0F;
+    }
+    for (std::size_t c = 0; c < sbr::kColumns; ++c) {
+        noise.push_back(bank.column(x.data() + 64 * c));
+    }
+    CHECK(sbr::detail::residual(tone, 2) < 0.01);
+    double sum = 0.0;
+    for (std::size_t k = 4; k < 60; ++k) {
+        sum += sbr::detail::residual(noise, k);
+    }
+    CHECK(sum / 56.0 > 0.5 * bank.noise_residual() && sum / 56.0 < 1.5 * bank.noise_residual());
+    return 0;
+}
+
 // The fill element says its own length.
 int test_fill_element() {
     sbr::Encoder encoder(2, 48);
@@ -146,6 +175,7 @@ int main() {
     CHECK(complete(sbr::tables::kEnvelopeCoarse));
     int result = test_bands();
     result = result != 0 ? result : test_downsampler();
+    result = result != 0 ? result : test_tonality();
     result = result != 0 ? result : test_fill_element();
     result = result != 0 ? result : test_super_frames();
     return result;
