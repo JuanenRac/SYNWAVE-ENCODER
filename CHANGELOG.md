@@ -4,6 +4,8 @@ All notable changes to this project are documented here.
 
 ## [Unreleased]
 
+## [0.0.5] - Live inputs, programme data and level meters
+
 - VU meters of each path: peak, RMS, held peak and clipping flag of left and right, in the status file, in a `levels_file` of their own written every 100 ms and as bars on the terminal (`--meter`).
 - New audio inputs of the service: a sound card through ALSA (`alsa:DEVICE`, USB cards included) and AES67 or other L16 / L24 streams described by an SDP file (`sdp:NAME`), with the choice of a stereo pair and of the network port.
 - Clock drift compensation of live inputs: a buffer at a set level and a resampler that follows the source clock by up to 500 ppm, with its figures in the status file.

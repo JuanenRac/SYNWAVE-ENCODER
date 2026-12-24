@@ -2,7 +2,7 @@
   "schema_version": "1.0",
   "ecosystem": "SYNWAVE",
   "name": "SYNWAVE-ENCODER",
-  "version": "0.0.4",
+  "version": "0.0.5",
   "role": "Own encoding engines",
   "stack": "C++20",
   "technologies": [
@@ -16,7 +16,7 @@
   "hardware_bound": false,
   "family": "Signal chain",
   "parent": "SYNWAVE-CORE",
-  "native_version": "0.0.4",
+  "native_version": "0.0.5",
   "build": "cmake -S . -B build && cmake --build build && ctest --test-dir build",
   "notes": "PCM audio input, FM pre-emphasis, a multiband FM audio processor library and an encoder service with live audio inputs, its own AAC LC and HE-AAC encoder for DAB+, dynamic label, slideshow and EDI output. Nothing has run on SYNWAVE hardware."
 }
