@@ -34,6 +34,7 @@
 #include "synwave/fm_processor.hpp"
 #include "synwave/levels.hpp"
 #include "synwave/mot.hpp"
+#include "synwave/mp2_encoder.hpp"
 #include "synwave/now_playing.hpp"
 #include "synwave/pad_source.hpp"
 #include "synwave/pipe_process.hpp"
@@ -50,7 +51,8 @@ namespace synwave::encoder::service {
 // inputs of stream_input.hpp; on the DAB+ path it is handed to the external encoder. The label of the PAD comes from the title
 // of a stream, a text file or pad_file, alone or in turn with the lines of labels_file. The multiplexer can be reached over
 // TCP and UDP, at more than one address. The caller owns the clock and calls tick() every 24 ms (tools/synwave_encoderd.cpp).
-// The own encoder (source = aac) is AAC LC without SBR; it can be left out of a build (SYNWAVE_NO_AAC_ENCODER). Nothing is
+// Classic DAB audio is coded by the Layer II encoder of mp2_encoder.hpp (source = mp2).
+// The own AAC encoder (source = aac) is AAC LC without SBR unless asked for; it can be left out of a build (SYNWAVE_NO_AAC_ENCODER). Nothing is
 // emitted.
 
 using Bytes = std::vector<std::uint8_t>;
@@ -59,13 +61,15 @@ constexpr std::int64_t kFrameMs = 24;
 constexpr std::size_t kFmFramesPerTick = 1152;  // 24 ms at 48 kHz
 constexpr std::size_t kMaxEdiOutputs = 4;
 
-enum class Source { Off, Silence, External, Aac };
+enum class Source { Off, Silence, External, Aac, Mp2 };
 
 struct Config {
     Source source = Source::Silence;
     unsigned bitrate_kbps = 64;
     bool stereo = true;
-    bool sbr = false;  // source = aac: HE-AAC, off unless asked for
+    unsigned mp2_sample_rate = 48000;  // source = mp2: 48000, or 24000 (frames of 48 ms)
+    bool sbr = false;  // source = aac: HE-AAC, off unless asked for; always used at 48 kbit/s and below
+    bool ps = false;   // source = aac with sbr: parametric stereo (HE-AAC v2), off unless asked for
     unsigned subchannel_id = 1;
     std::string external_file;  // settings of the external encoder
     std::string pad_file;       // dynamic label and DL Plus (docs/examples/pad.conf); read again when it changes
@@ -105,6 +109,10 @@ struct Config {
     std::uint64_t max_frames = 0;
 };
 
+inline mp2::Header mp2_header(const Config& c) {
+    return {c.mp2_sample_rate, c.bitrate_kbps, c.stereo ? mp2::Mode::Stereo : mp2::Mode::SingleChannel};
+}
+
 // Reads "key = value" lines. An empty string on success; otherwise `config` is left unchanged and the string names the line.
 inline std::string parse_config(std::string_view source, Config& config) {
     Config c;
@@ -131,16 +139,21 @@ inline std::string parse_config(std::string_view source, Config& config) {
             return number >= low && number <= high;
         };
         if (key == "source") {
-            ok = value == "off" || value == "silence" || value == "external" || value == "aac";
+            ok = value == "off" || value == "silence" || value == "external" || value == "aac" || value == "mp2";
             c.source = value == "off" ? Source::Off : value == "external" ? Source::External
-                       : value == "aac" ? Source::Aac : Source::Silence;
+                       : value == "aac" ? Source::Aac : value == "mp2" ? Source::Mp2 : Source::Silence;
         } else if (key == "bitrate_kbps") {
             ok = text::to_unsigned(value, 10, 192UL, whole) && dabplus::subchannel_index(static_cast<unsigned>(whole)) != 0;
             c.bitrate_kbps = static_cast<unsigned>(whole);
+        } else if (key == "mp2_sample_rate") {
+            ok = text::to_unsigned(value, 10, 48000UL, whole) && (whole == 48000 || whole == 24000);
+            c.mp2_sample_rate = static_cast<unsigned>(whole);
         } else if (key == "stereo") {
             ok = text::to_bool(value, c.stereo);
         } else if (key == "sbr") {
             ok = text::to_bool(value, c.sbr);
+        } else if (key == "ps") {
+            ok = text::to_bool(value, c.ps);
         } else if (key == "subchannel_id") {
             ok = text::to_unsigned(value, 10, 63UL, whole);
             c.subchannel_id = static_cast<unsigned>(whole);
@@ -269,14 +282,26 @@ inline std::string parse_config(std::string_view source, Config& config) {
         return "source = aac: this build has no AAC encoder";
     }
 #endif
-    if (dab_input && c.source != Source::External && c.source != Source::Aac) {
-        return "dab_input needs source = external or source = aac";
+    if (dab_input && c.source != Source::External && c.source != Source::Aac && c.source != Source::Mp2) {
+        return "dab_input needs source = external, aac or mp2";
     }
     if (c.sbr && c.source != Source::Aac) {
         return "sbr needs source = aac";
     }
+    if (c.ps && (c.source != Source::Aac || !(c.sbr || c.bitrate_kbps <= dabplus::kSbrAlwaysKbps) || !c.stereo)) {
+        return "ps needs source = aac, stereo = on and sbr = on (or 48 kbit/s or less)";
+    }
     if (c.source == Source::Aac && !dab_input) {
         return "source = aac needs dab_input";
+    }
+    if (c.source == Source::Mp2) {
+        if (!dab_input) {
+            return "source = mp2 needs dab_input";
+        }
+        const std::string problem = mp2::validate(mp2_header(c));
+        if (!problem.empty()) {
+            return "source = mp2: " + problem;
+        }
     }
     if (c.dab_input_is_fm && (!fm_input || c.dab_input.spec.kind != input::Kind::None)) {
         return "dab_input = fm needs an fm_input";
@@ -340,8 +365,9 @@ public:
         directory_ = directory;
         const std::uint64_t limit = static_cast<std::uint64_t>(config.file_max_mb) << 20;
         params_ = dabplus::AudioParams{};
-        params_.sbr = config.sbr;
-        params_.stereo = config.stereo;
+        params_.sbr = config.sbr || config.bitrate_kbps <= dabplus::kSbrAlwaysKbps;  // the silence of this service too
+        params_.stereo = config.stereo && !config.ps;
+        params_.ps = config.ps;
         if (!config.superframe_file.empty() && !superframes_.open(path(config.superframe_file), limit)) {
             return "cannot write " + config.superframe_file;
         }
@@ -391,17 +417,23 @@ public:
         }
 #ifndef SYNWAVE_NO_AAC_ENCODER
         if (config.source == Source::Aac) {
-            const std::string problem = own_.configure(48000, config.stereo, config.bitrate_kbps, config.sbr);
+            const std::string problem = own_.configure(48000, config.stereo, config.bitrate_kbps, config.sbr, config.ps);
             if (!problem.empty()) {
                 return "source = aac: " + problem;
             }
         }
 #endif
+        if (config.source == Source::Mp2) {
+            const std::string problem = mp2_.configure(mp2_header(config));
+            if (!problem.empty()) {
+                return "source = mp2: " + problem;
+            }
+        }
         const std::string label_problem = load_pad();
         if (!label_problem.empty()) {
             return label_problem;
         }
-        if (config.source == Source::Silence || config.source == Source::Aac) {
+        if (config.source == Source::Silence || config.source == Source::Aac || config.source == Source::Mp2) {
             load_transport_id();
             if (!config.slides_dir.empty() && !std::filesystem::is_directory(path(config.slides_dir))) {
                 return "slides_dir is not a directory";
@@ -425,6 +457,8 @@ public:
         if (config_.source != Source::Off) {
             if (config_.source == Source::Aac) {
                 code_audio(now_ms, fm_audio);
+            } else if (config_.source == Source::Mp2) {
+                code_layer_two(now_ms, fm_audio);
             } else if (feeds_encoder_) {
                 feed_encoder(now_ms, fm_audio);
             } else if (pending_.empty()) {
@@ -462,7 +496,7 @@ public:
         std::ostringstream out;
         out << "{\"service\":\"synwave-encoderd\",\"frames\":" << frames_ << ",\"dab\":{\"source\":\""
             << (config_.source == Source::Off ? "off" : config_.source == Source::Silence ? "silence"
-                : config_.source == Source::Aac ? "aac" : "external")
+                : config_.source == Source::Aac ? "aac" : config_.source == Source::Mp2 ? "mp2" : "external")
             << "\",\"frames_sent\":" << frames_sent_ << ",\"underruns\":" << underruns_
             << ",\"pad_inserted\":" << (pad_on_ ? "true" : "false") << ",\"pad_skipped\":" << pad_skipped_
             << ",\"slides_sent\":" << slides_ << ",\"slides_refused\":" << slides_refused_ << ",\"pad_errors\":" << pad_errors_
@@ -516,7 +550,7 @@ private:
     }
 
     // Whether the DAB+ path codes or hands on real audio.
-    bool feeds_audio() const { return feeds_encoder_ || config_.source == Source::Aac; }
+    bool feeds_audio() const { return feeds_encoder_ || config_.source == Source::Aac || config_.source == Source::Mp2; }
 
     bool connected() const {
         return !senders_.empty() && std::all_of(senders_.begin(), senders_.end(), [](const auto& s) { return s->connected(); });
@@ -964,7 +998,7 @@ private:
             } else if (pad_on_) {
                 ++pad_skipped_;
             }
-            const Bytes silence = aac::silent_access_unit(config_.stereo, size - au.size());
+            const Bytes silence = aac::silent_access_unit(params_.stereo, size - au.size());
             au.insert(au.end(), silence.begin(), silence.end());
             aus.push_back({std::move(au)});
         }
@@ -1025,6 +1059,47 @@ private:
         static_cast<void>(now_ms);
         static_cast<void>(fm_audio);
 #endif
+    }
+
+    // Audio of the input through the Layer II encoder: a frame for every 24 ms of audio (two logical frames every 48 ms at
+    // 24 kHz), each with the PAD of this moment. The encoder is one frame behind its input.
+    void code_layer_two(std::int64_t now_ms, const std::vector<float>& fm_audio) {
+        std::vector<float> audio;
+        if (dab_source_) {
+            dab_source_->read(now_ms, kFmFramesPerTick, audio);
+        } else {
+            audio = fm_audio;
+        }
+        audio.resize(kFmFramesPerTick * 2, 0.0F);
+        dab_meter_.push(audio);
+        for (std::size_t i = 0; i + 1 < audio.size(); i += 2) {
+            if (config_.stereo) {
+                gathered_.push_back(audio[i]);
+                gathered_.push_back(audio[i + 1]);
+            } else {
+                gathered_.push_back((audio[i] + audio[i + 1]) / 2.0F);
+            }
+        }
+        const std::size_t wanted = mp2_.input_samples() * mp2_.channels();
+        if (gathered_.size() < wanted) {
+            return;
+        }
+        if (pad_on_ && !config_.slides_dir.empty() && schedule_.pending_groups() == 0) {
+            queue_slide();
+        }
+        Bytes field;
+        const std::size_t largest = pad_settings_.xpad == pad::XPad::Short ? 6 : pad_settings_.subfield_bytes + 4;
+        // PAD never takes more than half of the bytes of a frame.
+        if (pad_on_ && 2 * largest <= mp2::frame_bytes(mp2_.header())) {
+            field = schedule_.next_pad_field();
+        } else if (pad_on_) {
+            ++pad_skipped_;
+        }
+        Bytes frame;
+        if (mp2_.encode(gathered_.data(), field, frame).empty()) {
+            split(frame);
+        }
+        gathered_.erase(gathered_.begin(), gathered_.begin() + static_cast<std::ptrdiff_t>(wanted));
     }
 
     void split(const Bytes& super_frame) {
@@ -1115,8 +1190,9 @@ private:
     dabplus::AudioParams params_;
 #ifndef SYNWAVE_NO_AAC_ENCODER
     aac::SuperFrameEncoder own_;
-    std::vector<float> gathered_;
 #endif
+    std::vector<float> gathered_;
+    mp2::Encoder mp2_;
     std::deque<Bytes> pending_;  // logical frames of the super frames still to send
     RollingFile superframes_;
     std::vector<std::unique_ptr<contribution::TcpSender>> senders_;

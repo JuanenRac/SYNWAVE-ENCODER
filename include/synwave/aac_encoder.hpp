@@ -20,6 +20,7 @@
 #include "synwave/aac_tables.hpp"
 #include "synwave/codec.hpp"
 #include "synwave/dabplus_superframe.hpp"
+#include "synwave/ps_encoder.hpp"
 #include "synwave/sbr_encoder.hpp"
 
 namespace synwave::encoder::aac {
@@ -27,8 +28,9 @@ namespace synwave::encoder::aac {
 // SYNWAVE's own AAC LC encoder for DAB+: 960 samples per access unit at 48 or 32 kHz, mono or stereo. Long, start, short and
 // stop windows, mid/side stereo per band, a simple masking model and a loop that shares the bytes of a whole audio super
 // frame between its access units. Written from ISO/IEC 14496-3 and ETSI TS 102 563. Without spectral band replication it
-// is meant for the higher bit rates (about 96 kbit/s and up for stereo). With it (sbr_encoder.hpp, off unless asked for)
-// the core here runs at 24 kHz. There is no parametric stereo. AAC may be covered by patents: see docs/CODEC_STAGES.md.
+// is meant for the higher bit rates (about 96 kbit/s and up for stereo). With it (sbr_encoder.hpp, off unless asked for
+// above 48 kbit/s, always used at 48 and below) the core here runs at 24 kHz; with parametric stereo too (ps_encoder.hpp,
+// off unless asked for) it codes one channel. AAC may be covered by patents: see docs/CODEC_STAGES.md.
 
 // Scale factor band limits of the 960 and 120 line transforms at 48 and 32 kHz.
 inline constexpr std::array<std::uint16_t, 50> kLongBands = {
@@ -661,13 +663,18 @@ class SuperFrameEncoder {
 public:
     SuperFrameEncoder() = default;
 
-    // `sbr` codes HE-AAC: the input stays at 48 kHz, the core runs at 24 kHz.
-    std::string configure(unsigned sample_rate, bool stereo, unsigned bitrate_kbps, bool sbr = false) {
-        Settings settings{sample_rate, stereo ? 2U : 1U, bitrate_kbps};
+    // `sbr` codes HE-AAC: the input stays at 48 kHz, the core runs at 24 kHz. `ps` codes HE-AAC v2: the input stays stereo and
+    // the core and SBR code one channel. At dabplus::kSbrAlwaysKbps and below SBR is used even when `sbr` is false.
+    std::string configure(unsigned sample_rate, bool stereo, unsigned bitrate_kbps, bool sbr = false, bool ps = false) {
+        sbr = sbr || bitrate_kbps <= dabplus::kSbrAlwaysKbps;
+        if (ps && (!sbr || !stereo)) {
+            return "parametric stereo needs SBR and a stereo input";
+        }
+        Settings settings{sample_rate, stereo && !ps ? 2U : 1U, bitrate_kbps};
         std::unique_ptr<sbr::Encoder> high;
         if (sbr) {
             if (sample_rate != 48000) {
-                return "SBR takes 48000 samples per second";
+                return "SBR takes 48000 samples per second (at 48 kbit/s and below it is always used)";
             }
             high = std::make_unique<sbr::Encoder>(settings.channels, bitrate_kbps);
             settings.sample_rate = 24000;
@@ -681,12 +688,15 @@ public:
         params_ = dabplus::AudioParams{};
         params_.dac_48k = sample_rate == 48000;
         params_.sbr = sbr;
-        params_.stereo = stereo;
+        params_.stereo = stereo && !ps;
+        params_.ps = ps;
+        channels_ = stereo ? 2 : 1;
         const std::size_t least = sbr ? 48U * settings.channels : 16U;
         if (dabplus::au_payload_bytes(params_, bitrate_kbps) < least * dabplus::access_units(params_)) {
             return sbr ? "the bit rate is too low for HE-AAC" : "the bit rate is too low for AAC without SBR";
         }
         sbr_ = std::move(high);
+        ps_ = ps ? std::make_unique<ps::Encoder>() : nullptr;
         bitrate_ = bitrate_kbps;
         encoder_ = std::make_unique<Encoder>(settings);
         return std::string();
@@ -704,11 +714,18 @@ public:
         const unsigned units = dabplus::access_units(params_);
         before.resize(units);
         std::vector<Analysed> frames;
-        const std::size_t channels = params_.stereo ? 2 : 1;
+        const std::size_t channels = channels_;
         for (unsigned i = 0; i < units; ++i) {
             if (sbr_) {
                 std::array<float, 2 * sbr::kCoreFrame> core{};
-                BitWriter extension = sbr_->process(pcm + i * sbr::kFrame * channels, core.data());
+                const float* input = pcm + i * sbr::kFrame * channels;
+                std::array<float, sbr::kFrame> mono{};
+                BitWriter stereo;
+                if (ps_) {
+                    stereo = ps::data_of(ps_->process(input, mono.data()));
+                    input = mono.data();
+                }
+                BitWriter extension = sbr_->process(input, core.data(), ps_ ? &stereo : nullptr);
                 frames.push_back(encoder_->analyse(core.data()));
                 frames.back().extension = std::move(extension);
             } else {
@@ -735,6 +752,8 @@ private:
     unsigned bitrate_ = 0;
     std::unique_ptr<Encoder> encoder_;
     std::unique_ptr<sbr::Encoder> sbr_;  // null without SBR
+    std::unique_ptr<ps::Encoder> ps_;    // null without parametric stereo
+    std::size_t channels_ = 2;           // of the input
 };
 
 // The encoder behind the codec interface: one access unit of a constant size for each frame.

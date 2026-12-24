@@ -12,19 +12,32 @@ units of a super frame, so the bytes go where the audio needs them. PAD data goe
 **AAC LC is the default** and wants higher bit rates than a usual DAB+ service: about 96 kbit/s or more for stereo. It
 accepts lower rates and narrows the audio bandwidth.
 
-**HE-AAC (spectral band replication) is there too, off unless asked for.** The core then codes the audio below a crossover
+**HE-AAC (spectral band replication) is there too: off unless asked for above 48 kbit/s, always used at 48 kbit/s and below.** The core then codes the audio below a crossover
 (6.4 to 8.25 kHz, by the bit rate) at 24 kHz, and `sbr_encoder.hpp` describes the band above it (up to 15.4 to 18.4 kHz):
 one or four envelopes a frame, noise floors and inverse filtering, the two channels apart. It is meant for about 32 to
-80 kbit/s. **There is no parametric stereo (HE-AAC v2)**, no channel coupling, no added sinusoid and no 32 kHz output.
-A super frame whose description of the high band does not fit is sent without it.
+80 kbit/s. There is no channel coupling, no added sinusoid and no 32 kHz output. A super frame whose description of the
+high band does not fit is sent without it.
 
-In the service: `source = aac`, `bitrate_kbps`, `sbr` (`off` unless set) and `dab_input` (any input of the service, or `fm`).
+**Parametric stereo (HE-AAC v2) is there as well, off unless asked for**, and only with SBR and a stereo programme.
+`ps_encoder.hpp` mixes the two channels down to one, which the core and SBR code, and describes the stereo image once a
+frame: the intensity difference and the coherence of the channels in ten bands, inside the SBR data. It is meant for about
+24 to 48 kbit/s. The down-mix is scaled to keep the energy of the two channels; no phase parameters are sent, so what is in
+opposite phase in the two channels cancels out. It is a description of the image, not the two channels: the waveform of
+each is not kept.
+
+**The rule of low bit rates:** at 48 kbit/s and below every DAB+ super frame that the encoder or the service makes has SBR,
+whatever `sbr` says, so these streams are never plain AAC LC. It needs 48000 samples per second, and the lowest rates
+that HE-AAC cannot code (8 kbit/s; 16 kbit/s in stereo without `ps`) are refused.
+
+In the service: `source = aac`, `bitrate_kbps`, `sbr` and `ps` (both `off` unless set) and `dab_input` (any input of the
+service, or `fm`).
 The service takes 48 kHz.
 To build without the encoder: `cmake -DSYNWAVE_AAC_ENCODER=OFF`. Offline, from raw 16 bit PCM:
 
 ```sh
 build/synwave-aacenc --bitrate 128 --channels 2 --in audio.raw --out programme.dabp
 build/synwave-aacenc --bitrate 64 --sbr on --channels 2 --in audio.raw --out programme.dabp
+build/synwave-aacenc --bitrate 40 --sbr on --ps on --channels 2 --in audio.raw --out programme.dabp
 ```
 
 ### How it is checked
@@ -42,14 +55,40 @@ build/synwave-aacenc --bitrate 64 --sbr on --channels 2 --in audio.raw --out pro
   signals the level above the crossover comes back within about 1 dB; with hits over steady tones the decoder gives it
   about 2.5 dB lower, and where the low band is little more than a few pure tones under a noisy high band, several dB lower (the
   limiter of the decoder, left as it is by default).
+- `tools/derive_ps_tables.py` does the same for the two parametric stereo code books that are used (coarse intensity
+  differences and coherence).
+- `tools/compare_references.py` codes generated signals with the encoders of this repository and with reference encoders
+  (FFmpeg for AAC LC and Layer II; fdkaac, with the FDK library, for AAC LC, and for HE-AAC and HE-AAC v2 only with a full
+  build of that library, which the Ubuntu package of the CI runner is not), decodes all of them
+  with the same decoders and tables the log spectral distance, the error of the level difference between the channels and,
+  for waveform coders, the segmental SNR. Limits apply to our encoders only; the reference figures are there to be read
+  beside them. These are objective figures, **not a listening test**. The reference encoders are test tools only: no code
+  of them is in SYNWAVE.
 - `tools/chain_check.py` sends two tones through the service, the multiplexer of SYNWAVE-MUX and an ETI(NI) file into the
-  dablin receiver, which must give the tones back and report no damaged data, with AAC LC and with HE-AAC, where a band of
-  noise above the crossover must come back too. This is a software receiver, not a radio.
+  dablin receiver, which must give the tones back and report no damaged data, with AAC LC, with HE-AAC, where a band of
+  noise above the crossover must come back too, with HE-AAC v2, where each tone must come back on its side, and with
+  Layer II. This is a software receiver, not a radio.
 - The same workflow runs ten encoders at once on an ARM64 runner. That runner is not a Compute Module 5.
 
+Figures of one run of `compare_references.py`, with the full FDK library 2.0.3 built as a test program (mean log spectral
+distance over the generated signals, dB, lower is closer):
+
+| Mode | kbit/s | SYNWAVE | FDK | FFmpeg |
+|---|---|---|---|---|
+| AAC LC | 128 | 1.05 | 0.30 | 0.56 |
+| HE-AAC | 64 | 1.52 | 0.67 | - |
+| HE-AAC | 48 | 1.93 | 0.83 | - |
+| HE-AAC v2 | 48 | 6.34 | 5.29 | - |
+| HE-AAC v2 | 32 | 6.77 | 5.40 | - |
+| Layer II | 192 | 1.01 | - | 0.95 |
+| Layer II | 128 | 1.91 | - | 1.69 |
+
+The encoders of this repository are behind the references in every mode, clearly so in AAC and HE-AAC. The CI runner has
+no FDK library with HE-AAC, so CI repeats only the AAC LC and Layer II comparisons with a reference.
+
 **Not checked:** no listening test, no comparison by ear with another encoder, no DAB+ receiver, no run on a Compute Module 5.
-The masking model, the block switching thresholds and every choice of the SBR description are a first choice, not tuned by
-listening. SBR has not been compared with another HE-AAC encoder.
+The masking models, the block switching thresholds and every choice of the SBR and parametric stereo descriptions are a
+first choice, not tuned by listening.
 
 ## An external encoder
 
@@ -81,7 +120,9 @@ audio. The service uses the encoder directly, and there is no loader of plug-ins
 |---|---|---|---|
 | DAB+ audio super frame: header, Fire code, AU CRC, RS(120, 110), 8 to 192 kbit/s | `dabplus_superframe.hpp` | Known answers, polynomial checks, round trip, damaged input | No receiver or decoder outside this repository |
 | Super frames from opaque access units | `dab_test_units.hpp` | Round trip, damaged input, the chain workflow of SYNWAVE-TOOLS | No AAC access unit of a real encoder |
-| Layer II frame layer: header, frame sizes | `dab_mp2.hpp` | Known headers, every allowed combination | No audio, no CRC, no bit allocation; no receiver |
+| Layer II frame layer: header, frame sizes | `dab_mp2.hpp` | Known headers, every allowed combination | No receiver |
+| Layer II audio coding, CRCs and PAD | `mp2_encoder.hpp`, `mp2_window.hpp` | Host tests; decoded and measured with FFmpeg; dablin | No listening, no receiver |
+| Parametric stereo (HE-AAC v2) | `ps_encoder.hpp`, `ps_tables.hpp` | Host tests; decoded and measured with libfaad2; dablin; code books against libfaad2 | No listening, no receiver |
 | Dynamic label and DL Plus in X-PAD | `dab_pad.hpp` | Known answer, read back as a receiver would | No receiver |
 | MOT slideshow (header mode) | `mot.hpp` | Known answer of the header group, read back | No receiver; the multiplex must signal it |
 | External DAB+ encoder input | `external_encoder.hpp` | A stand-in process | No real encoder |
@@ -134,24 +175,30 @@ label again when it changes.
 
 ## Layer II
 
-Classic DAB audio is MPEG audio Layer II. Its audio coding is not here: the bit allocation, scale factor and window tables
-are those of ISO/IEC 11172-3 and 13818-3. The frames of an external Layer II encoder can be checked (header and size) and
-given to the multiplexer as they are. Their CRCs are not checked, PAD is not inserted into them, and at 24 kHz nothing
-aligns the two halves of a frame with the frame counter of the multiplex.
+Classic DAB audio is MPEG audio Layer II (ETSI TS 103 466). `include/synwave/mp2_encoder.hpp` codes it: 48 kHz (frames of
+24 ms) or 24 kHz (48 ms), one channel or stereo, every bit rate that DAB allows, with its own masking model, the CRC of the
+side information, the scale factor CRC of DAB and the programme associated data at the end of each frame. The analysis
+window is the table of the standard. There is no joint stereo. A frame leaves one frame late, because it carries the check
+of the scale factors of the next one.
+
+In the service: `source = mp2` with `dab_input`, `bitrate_kbps` and `mp2_sample_rate`; the multiplexer signals the
+component as `dab`. Offline:
+
+```sh
+build/synwave-mp2enc --bitrate 160 --channels 2 --in audio.raw --out programme.mp2
+```
+
+The frames of an external Layer II encoder can be checked (header and size) with `dab_mp2.hpp` and given to the multiplexer
+as they are: their CRCs are not checked and PAD is not inserted into them. At 24 kHz nothing aligns the two halves of a
+frame with the frame counter of the multiplex, with either encoder.
 
 ## What is still missing
 
-HE-AAC (spectral band replication): tuning by listening, added sinusoids for tones that the copy of the low band misses,
-channel coupling, a finer time grid for transients, coding along time and 32 kHz output.
-
-HE-AAC v2 (parametric stereo):
-
-| # | Missing | Needs tables |
-|---|---|---|
-| 1 | Hybrid filter bank, inter-channel intensity and coherence, mono down-mix | Yes (filters) |
-| 2 | PS parameter coding and its extension in the SBR data | Yes (Huffman) |
-
-Also open for AAC LC: temporal noise shaping, resampling of other input rates, and tuning by listening.
+- HE-AAC: tuning by listening, added sinusoids for tones that the copy of the low band misses, channel coupling, a finer
+  time grid for transients, coding along time and 32 kHz output.
+- HE-AAC v2: the phase parameters, the finer band grids and quantisers, more than one set of parameters a frame.
+- Layer II: joint stereo and tuning by listening.
+- AAC LC: temporal noise shaping, resampling of other input rates and tuning by listening.
 
 ## Patents
 

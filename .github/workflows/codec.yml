@@ -3,8 +3,9 @@
 # Copyright (C) 2026 JuanenRac (Electro Hobby 3D) <electrohobby3d@gmail.com>
 # GPL-3.0-or-later - see LICENSE
 # =============================================================================
-# The AAC encoder against decoders that are not ours (libfaad2 for the code books, FFmpeg for the output), and ten of them at
-# once on ARM64. The decoders are test tools of this job only: nothing of them is linked into or shipped with SYNWAVE.
+# The AAC and Layer II encoders against decoders that are not ours (libfaad2 for the code books, FFmpeg for the output) and
+# beside reference encoders (FFmpeg, and fdkaac with the FDK library), and ten AAC encoders at once on ARM64. The decoders and
+# the reference encoders are test tools of this job only: nothing of them is linked into or shipped with SYNWAVE.
 
 name: AAC encoder
 
@@ -32,19 +33,24 @@ jobs:
         with:
           persist-credentials: false
       - name: Install the test decoders
-        run: sudo apt-get update && sudo apt-get install -y ffmpeg libfaad2 python3-numpy
+        run: sudo apt-get update && sudo apt-get install -y ffmpeg libfaad2 python3-numpy fdkaac
       - name: Check the code books against the decoder
         run: |
           /usr/bin/python3 tools/derive_aac_tables.py --check
           /usr/bin/python3 tools/derive_sbr_tables.py --check
+          /usr/bin/python3 tools/derive_ps_tables.py --check
       - name: Build
         run: |
           cmake -S . -B build -DCMAKE_BUILD_TYPE=Release
-          cmake --build build --parallel 4 --target synwave-aacenc
+          cmake --build build --parallel 4 --target synwave-aacenc synwave-mp2enc
       - name: Code, decode and measure
         run: /usr/bin/python3 tools/codec_quality.py build/synwave-aacenc --report quality.md && cat quality.md >> "$GITHUB_STEP_SUMMARY"
       - name: Code with SBR, decode and measure
         run: /usr/bin/python3 tools/sbr_check.py build/synwave-aacenc --report sbr.md && cat sbr.md >> "$GITHUB_STEP_SUMMARY"
+      - name: Parametric stereo, Layer II and the reference encoders
+        run: >-
+          /usr/bin/python3 tools/compare_references.py build/synwave-aacenc build/synwave-mp2enc --report compare.md
+          && cat compare.md >> "$GITHUB_STEP_SUMMARY"
 
   arm64:
     name: Ten encoders at once on ARM64
@@ -58,8 +64,8 @@ jobs:
       - name: Build and test
         run: |
           cmake -S . -B build -DCMAKE_BUILD_TYPE=Release
-          cmake --build build --parallel 4 --target synwave-aacenc test_aac_encoder test_sbr_encoder test_service
-          ctest --test-dir build -R 'test_aac_encoder|test_sbr_encoder|test_service' --output-on-failure
+          cmake --build build --parallel 4 --target synwave-aacenc test_aac_encoder test_sbr_encoder test_ps_encoder test_mp2_encoder test_service
+          ctest --test-dir build -R 'test_aac_encoder|test_sbr_encoder|test_ps_encoder|test_mp2_encoder|test_service' --output-on-failure
       - name: Ten instances, one minute of stereo noise and tones each, AAC LC at 128 and HE-AAC at 64 kbit/s
         run: |
           python3 - <<'PY'

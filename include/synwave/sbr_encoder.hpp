@@ -21,8 +21,8 @@ namespace synwave::encoder::sbr {
 // Spectral band replication (HE-AAC) for DAB+ at 48 kHz: the AAC core codes the audio below the crossover at 24 kHz, and this
 // describes the band above it, one SBR frame for each access unit, in a fill element after the channel element. The decoder
 // rebuilds the high band from the low one and gives it the energy and the amount of noise written here. Written from the
-// syntax of ISO/IEC 14496-3; the analysis bank and the estimates are our own. There is no parametric stereo, no coupling of
-// the two channels and no added sinusoid. HE-AAC may be covered by patents: see docs/CODEC_STAGES.md.
+// syntax of ISO/IEC 14496-3; the analysis bank and the estimates are our own. There is no coupling of the two channels
+// and no added sinusoid; parametric stereo is in ps_encoder.hpp. HE-AAC may be covered by patents: see docs/CODEC_STAGES.md.
 
 constexpr std::size_t kBands = 64;               // of the analysis bank, 375 Hz each
 constexpr std::size_t kColumns = 30;             // of one frame: 15 time slots of 2
@@ -488,7 +488,8 @@ inline void write_noise(aac::BitWriter& w, const ChannelData& d) {
 
 // The whole fill element of one access unit: header and data for one channel element of one or two channels. Every access
 // unit carries the header, so a receiver can start at any super frame.
-inline aac::BitWriter fill_element(const Header& header, const std::vector<ChannelData>& channels) {
+// `ps`, when not null, is parametric stereo data (ps_encoder.hpp), carried as the extended data of a single channel.
+inline aac::BitWriter fill_element(const Header& header, const std::vector<ChannelData>& channels, const aac::BitWriter* ps = nullptr) {
     aac::BitWriter data;
     data.put(1, 1);  // bs_header_flag
     data.put(0, 1);  // bs_amp_res: 1.5 dB
@@ -520,7 +521,23 @@ inline aac::BitWriter fill_element(const Header& header, const std::vector<Chann
     for (std::size_t c = 0; c < channels.size(); ++c) {
         data.put(0, 1);  // bs_add_harmonic_flag
     }
-    data.put(0, 1);  // bs_extended_data
+    if (ps == nullptr) {
+        data.put(0, 1);  // bs_extended_data
+    } else {
+        data.put(1, 1);
+        const std::size_t bytes = (2 + ps->bits() + 7) / 8;
+        if (bytes < 15) {
+            data.put(static_cast<unsigned>(bytes), 4);
+        } else {
+            data.put(15, 4);
+            data.put(static_cast<unsigned>(bytes - 15), 8);
+        }
+        data.put(2, 2);  // bs_extension_id: parametric stereo
+        detail::append(data, *ps);
+        for (std::size_t left = bytes * 8 - 2 - ps->bits(); left > 0; --left) {
+            data.put(0, 1);
+        }
+    }
 
     const std::size_t count = (4 + data.bits() + 7) / 8;  // bytes of the extension payload
     aac::BitWriter w;
@@ -550,7 +567,7 @@ public:
 
     // `pcm` holds kFrame samples per channel, interleaved. `core` receives kCoreFrame per channel, interleaved; the return
     // value is the fill element that describes the frame the decoder plays with them.
-    aac::BitWriter process(const float* pcm, float* core) {
+    aac::BitWriter process(const float* pcm, float* core, const aac::BitWriter* ps = nullptr) {
         std::vector<ChannelData> data;
         std::array<float, kFrame> one{};
         std::array<float, kCoreFrame> half{};
@@ -567,7 +584,7 @@ public:
                 core[n * channels_ + c] = half[n];
             }
         }
-        return fill_element(header_, data);
+        return fill_element(header_, data, ps);
     }
 
 private:
