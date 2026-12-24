@@ -99,6 +99,8 @@ struct Config {
     std::string preset_file;
     std::string status_file;
     std::uint32_t status_interval_ms = 1000;
+    std::string levels_file;  // the VU meters alone, written more often than the status
+    std::uint32_t levels_interval_ms = 100;
     bool realtime = true;
     std::uint64_t max_frames = 0;
 };
@@ -236,6 +238,11 @@ inline std::string parse_config(std::string_view source, Config& config) {
         } else if (key == "status_interval_ms") {
             ok = text::to_unsigned(value, 10, 60000UL, whole) && whole >= 100;
             c.status_interval_ms = static_cast<std::uint32_t>(whole);
+        } else if (key == "levels_file") {
+            c.levels_file = std::string(value);
+        } else if (key == "levels_interval_ms") {
+            ok = text::to_unsigned(value, 10, 5000UL, whole) && whole >= 50;
+            c.levels_interval_ms = static_cast<std::uint32_t>(whole);
         } else if (key == "pace") {
             ok = value == "realtime" || value == "fast";
             c.realtime = value != "fast";
@@ -357,8 +364,9 @@ public:
                 return "edi_udp cannot be used";
             }
         }
-        dab_meter_.configure(config.silence_threshold_db, config.silence_after_s);
-        fm_meter_.configure(config.silence_threshold_db, config.silence_after_s);
+        dab_meter_.configure(config.silence_threshold_db, config.silence_after_s,
+                             config.dab_input_is_fm ? config.fm_input.gain_db : config.dab_input.gain_db);
+        fm_meter_.configure(config.silence_threshold_db, config.silence_after_s, config.fm_input.gain_db);
         if (config.source == Source::External) {
             std::string text;
             if (!read_file(path(config.external_file), text)) {
@@ -468,22 +476,28 @@ public:
         return out.str();
     }
 
-    bool write_status() const {
-        if (config_.status_file.empty()) {
-            return true;
-        }
-        const std::string target = path(config_.status_file);
-        {
-            std::ofstream out(target + ".tmp", std::ios::binary | std::ios::trunc);
-            out << status();
-            if (!out) {
-                return false;
-            }
-        }
-        std::error_code error;
-        std::filesystem::rename(target + ".tmp", target, error);
-        return !error;
+    // The VU meters of both paths, null for a path without audio.
+    std::string levels() const {
+        return "{\"service\":\"synwave-encoderd\",\"frames\":" + std::to_string(frames_) +
+               ",\"dab\":" + level_status(dab_meter_, feeds_audio()) + ",\"fm\":" + level_status(fm_meter_, processor_ != nullptr) +
+               "}\n";
     }
+
+    // The same as lines for a terminal.
+    std::vector<std::string> meter_lines() const {
+        std::vector<std::string> lines;
+        if (processor_) {
+            lines.push_back(fm_meter_.bar("FM  "));
+        }
+        if (feeds_audio()) {
+            lines.push_back(dab_meter_.bar("DAB+"));
+        }
+        return lines;
+    }
+
+    bool write_status() const { return config_.status_file.empty() || replace_file(path(config_.status_file), status()); }
+
+    bool write_levels() const { return config_.levels_file.empty() || replace_file(path(config_.levels_file), levels()); }
 
 private:
     std::string path(const std::string& name) const {
@@ -547,17 +561,7 @@ private:
         }
     }
 
-    static std::string level_status(const LevelMeter& meter, bool on) {
-        if (!on) {
-            return "null";
-        }
-        std::ostringstream out;
-        out.precision(1);
-        out << std::fixed << "{\"peak_dbfs\":[" << meter.peak_db(0) << "," << meter.peak_db(1) << "],\"rms_dbfs\":[" << meter.rms_db(0)
-            << "," << meter.rms_db(1) << "],\"silent\":" << (meter.silent() ? "true" : "false") << ",\"silent_s\":"
-            << meter.silent_seconds() << "}";
-        return out.str();
-    }
+    static std::string level_status(const LevelMeter& meter, bool on) { return on ? meter.json() : "null"; }
 
     static std::string input_status(const input::Source* source) {
         if (source == nullptr) {

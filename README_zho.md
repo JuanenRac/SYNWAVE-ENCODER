@@ -100,7 +100,7 @@ SYNWAVE 是一个数字 FM（87-108 MHz）与 DAB（174-230 MHz）发射机/激�
 
 ### 音频输入、EDI 与节目数据
 
-`include/synwave/stream_input.hpp` 为服务提供音频：循环播放的文件、TCP 上的原始 PCM、L16 或 L24 的 RTP、由 SDP 文件描述的 AES67、经 ALSA 的声卡（含 USB）、Icecast 风格的 HTTP 流，或用户自己的程序。自带时钟的信号源会重采样到服务的时钟，并报告电平与静音；不包含任何压缩音频解码器。通过 TCP 或 UDP 的 EDI 向复用器供数，可选 PFT 与 Reed-Solomon。动态标签可在曲名与电台消息之间轮换，幻灯片来自受监视的文件夹。详见 `docs/RUNNING.md`。
+`include/synwave/stream_input.hpp` 为服务提供音频：循环播放的文件、TCP 上的原始 PCM、L16 或 L24 的 RTP、由 SDP 文件描述的 AES67、经 ALSA 的声卡（含 USB）、Icecast 风格的 HTTP 流，或用户自己的程序。自带时钟的信号源会重采样到服务的时钟，并报告 VU 表（峰值、RMS、峰值保持、削波）与静音；不包含任何压缩音频解码器。通过 TCP 或 UDP 的 EDI 向复用器供数，可选 PFT 与 Reed-Solomon。动态标签可在曲名与电台消息之间轮换，幻灯片来自受监视的文件夹。详见 `docs/RUNNING.md`。
 
 ## 🔧 当前内容
 

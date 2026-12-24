@@ -62,7 +62,15 @@ A sound card or a sender on the network runs on its own clock. For `alsa:`, `rtp
 
 ### Levels and silence
 
-The status file gives the peak and RMS level of the last second of each path in dBFS. A path is reported as `silent` when every sample has stayed under `silence_threshold_db` (-60) for `silence_after_s` seconds (30; 0 switches it off). With `silence_exit = on` the service then ends with exit code 3, for a supervisor to act on.
+Each path has a VU meter on the audio it codes or processes, after the input gain. The status file holds it as `level`; `levels_file` holds only the meters and is written every `levels_interval_ms` (100 ms):
+
+```json
+{"service":"synwave-encoderd","frames":1234,
+ "dab":{"peak_dbfs":[-6.0,-6.2],"rms_dbfs":[-14.1,-14.3],"hold_dbfs":[-3.1,-3.0],"clip":[false,false],"clip_samples":0,"silent":false,"silent_s":0},
+ "fm":null}
+```
+
+Values are left and right in dBFS, -120.0 for digital silence. `peak_dbfs` and `rms_dbfs` cover the last 312 ms (RMS of a full scale sine is -3.0), `hold_dbfs` keeps the highest peak for 2 s, `clip` stays true for 2 s after a sample at full scale and `clip_samples` counts them since the start. A path without audio is `null`. `synwave-encoderd --config FILE --meter` draws the same as bars on the terminal. A path is reported as `silent` when every sample has stayed under `silence_threshold_db` (-60) for `silence_after_s` seconds (30; 0 switches it off). With `silence_exit = on` the service then ends with exit code 3, for a supervisor to act on.
 
 ## Label and slideshow
 

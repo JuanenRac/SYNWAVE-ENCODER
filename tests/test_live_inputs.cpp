@@ -146,6 +146,33 @@ int test_levels_and_silence(const std::filesystem::path& dir) {
     CHECK(meter.silent() && meter.silent_seconds() == 2 && meter.peak_db(0) < -79.0);
     meter.push(loud);
     CHECK(!meter.silent());
+    CHECK(!meter.clipping(0) && meter.clip_samples() == 0);
+
+    // VU meter: channels apart, the peak is held for 2 s after the window of 312 ms has moved on, full scale is flagged.
+    LevelMeter vu;
+    vu.configure(-60, 0);
+    CHECK(vu.peak_db(0) == LevelMeter::kFloorDb && vu.rms_db(1) == LevelMeter::kFloorDb);
+    std::vector<float> one_side(2304, 0.0F);
+    for (std::size_t i = 0; i < one_side.size(); i += 2) {
+        one_side[i] = 1.0F;
+    }
+    vu.push(one_side);
+    CHECK(vu.clipping(0) && !vu.clipping(1) && vu.clip_samples() == 1152);
+    const std::vector<float> nothing(2304, 0.0F);
+    for (int i = 0; i < 20; ++i) {
+        vu.push(nothing);
+    }
+    CHECK(vu.peak_db(0) == LevelMeter::kFloorDb && vu.hold_db(0) > -0.1 && vu.clipping(0));
+    CHECK(vu.json().find("\"clip\":[true,false]") != std::string::npos);
+    CHECK(vu.bar("FM").find("CLIP") != std::string::npos);
+    for (int i = 0; i < 70; ++i) {
+        vu.push(nothing);
+    }
+    CHECK(vu.hold_db(0) == LevelMeter::kFloorDb && !vu.clipping(0) && !vu.silent());
+    LevelMeter lowered;
+    lowered.configure(-60, 0, -6);
+    lowered.push(std::vector<float>(2304, 0.501F));
+    CHECK(lowered.clipping(1));  // 0.501 is full scale at the input when the gain is -6 dB
 
     save(dir / "quiet.raw", std::string(4800 * 4, '\0'));
     service::Config c;
@@ -160,6 +187,11 @@ int test_levels_and_silence(const std::filesystem::path& dir) {
         s.tick(i * 24);
     }
     CHECK(s.silent_exit_due() && s.status().find("\"silent\":true") != std::string::npos);
+    CHECK(s.levels().find("\"dab\":null,\"fm\":{\"peak_dbfs\":[-120.0,-120.0]") != std::string::npos);
+    CHECK(s.meter_lines().size() == 1 && s.meter_lines()[0].find("SILENT") != std::string::npos);
+    c.levels_file = "levels.json";
+    service::Service again;
+    CHECK(again.open(c, dir.string()).empty() && again.write_levels() && std::filesystem::exists(dir / "levels.json"));
     for (const char* bad : {"fm_input_gain_db = 40", "fm_input_drift = yes", "fm_input_buffer_ms = 5", "fm_input_pair = 0",
                             "fm_input_interface = name", "silence_threshold_db = 0", "fm_input = alsa:a;b", "fm_input = alsa:-x",
                             "edi_fec = 1", "edi_udp = name:1", "edi_protocol = zmq", "label_seconds = 1"}) {

@@ -100,7 +100,7 @@ Non fatto: più di un sottocampo dati per campo, la conversione di altri caratte
 
 ### Ingressi audio, EDI e dati del programma
 
-`include/synwave/stream_input.hpp` fornisce l'audio al servizio: un file in ciclo, PCM grezzo su TCP, RTP con L16 o L24, AES67 descritto da un file SDP, una scheda audio (anche USB) tramite ALSA, un flusso HTTP di tipo Icecast o un programma dell'utente. Una sorgente con orologio proprio viene ricampionata su quello del servizio, livelli e silenzio sono segnalati e nessun decodificatore di audio compresso è incluso. Il multiplatore è alimentato con EDI su TCP o UDP, con PFT e Reed-Solomon se si vuole. L'etichetta dinamica può alternare il titolo a messaggi dell'emittente e le immagini arrivano da una cartella sorvegliata. I dettagli sono in `docs/RUNNING.md`.
+`include/synwave/stream_input.hpp` fornisce l'audio al servizio: un file in ciclo, PCM grezzo su TCP, RTP con L16 o L24, AES67 descritto da un file SDP, una scheda audio (anche USB) tramite ALSA, un flusso HTTP di tipo Icecast o un programma dell'utente. Una sorgente con orologio proprio viene ricampionata su quello del servizio, VU meter (picco, RMS, picco mantenuto, saturazione) e silenzio sono segnalati e nessun decodificatore di audio compresso è incluso. Il multiplatore è alimentato con EDI su TCP o UDP, con PFT e Reed-Solomon se si vuole. L'etichetta dinamica può alternare il titolo a messaggi dell'emittente e le immagini arrivano da una cartella sorvegliata. I dettagli sono in `docs/RUNNING.md`.
 
 ## 🔧 Cosa c'è oggi
 
