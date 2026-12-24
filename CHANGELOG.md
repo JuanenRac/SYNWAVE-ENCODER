@@ -4,6 +4,7 @@ All notable changes to this project are documented here.
 
 ## [Unreleased]
 
+- README (eight languages): `synwave-dabframes` under what is here today and the number of automated tests.
 - The Layer II frame size is now multiplied in the width of the result.
 - `synwave-dabframes` (`tools/synwave_dabframes.cpp`, `include/synwave/dab_test_units.hpp`): DAB+ super frames from a file of access units taken as opaque bytes, a check that gives the same access units back, and test access units that say in their own bytes that they are not audio. The file is what SYNWAVE-MUX reads as a sub-channel input.
 - Frame layer of classic DAB audio (MPEG audio Layer II, `include/synwave/dab_mp2.hpp`, ETSI EN 300 401): the header as DAB allows it at 48 and 24 kHz, frame sizes, a check of a stream of frames and test frames that are not audio. No Layer II audio is coded or decoded.
