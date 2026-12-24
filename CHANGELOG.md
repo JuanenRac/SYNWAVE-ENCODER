@@ -4,6 +4,9 @@ All notable changes to this project are documented here.
 
 ## [Unreleased]
 
+- README (eight languages) and architecture page: what the repository does today and the current number of automated tests.
+- CI: a push starts the workflow only on `main`, so a pull request is checked once.
+
 ### Added
 
 - HE-AAC v2 (parametric stereo) in the AAC encoder (`include/synwave/ps_encoder.hpp`), off unless asked for: `ps = on` with `sbr = on` in the service, `--ps on` in `synwave-aacenc`. Ten bands of intensity difference and coherence, one set a frame, and an energy keeping down-mix; no phase parameters. The two code books are established and checked against a decoder used as a black box (`tools/derive_ps_tables.py`). Checked with software decoders only.

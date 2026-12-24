@@ -126,6 +126,7 @@ Sin hacer: más de un subcampo de datos por campo y la señalización de la apli
 
 Todos los ajustes salen de textos de configuración, véase `docs/examples/`. Todo se ejecuta en un equipo anfitrión con datos sintéticos; nada se ha ejecutado en hardware SYNWAVE.
 - Entradas en directo (tarjetas de sonido ALSA y USB, AES67 y RTP) con compensación de la deriva de reloj, niveles y detección de silencio; salida EDI por TCP y UDP; comprobadas en CI con otros programas por la dirección de bucle, no con equipos reales.
+- AAC LC y HE-AAC usan de serie un segundo modelo psicoacústico (`psy_model = improved`; `classic` conserva el primero). Se acerca más al original que el primero y aún queda más lejos que los codificadores de referencia.
 
 ## 📊 Estado del proyecto
 

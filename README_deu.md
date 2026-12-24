@@ -126,6 +126,7 @@ Nicht umgesetzt: mehr als ein Datenunterfeld je Feld und die Signalisierung der 
 
 Alle Einstellungen kommen aus Konfigurationstexten, siehe `docs/examples/`. Alles läuft auf einem Host mit synthetischen Daten; auf SYNWAVE-Hardware ist noch nichts gelaufen.
 - Live-Eingänge (ALSA- und USB-Soundkarten, AES67 und RTP) mit Ausgleich der Taktabweichung, Pegeln und Stilleerkennung; EDI-Ausgabe über TCP und UDP; in der CI mit anderen Programmen über die Loopback-Adresse geprüft, nicht mit echten Geräten.
+- AAC LC und HE-AAC verwenden standardmäßig ein zweites psychoakustisches Modell (`psy_model = improved`; `classic` behält das erste). Es kommt der Quelle näher als das erste, liegt aber noch weiter von ihr entfernt als die Referenzencoder.
 
 ## 📊 Projektstatus
 

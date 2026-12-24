@@ -126,6 +126,7 @@ Non fatto: più di un sottocampo dati per campo e la segnalazione dell'applicazi
 
 Tutte le impostazioni vengono da testi di configurazione, vedi `docs/examples/`. Tutto gira su un host con dati sintetici; nulla è ancora stato eseguito su hardware SYNWAVE.
 - Ingressi dal vivo (schede audio ALSA e USB, AES67 e RTP) con compensazione della deriva dell'orologio, livelli e rilevamento del silenzio; uscita EDI su TCP e UDP; verificati in CI con altri programmi sull'indirizzo di loopback, non con apparati reali.
+- AAC LC e HE-AAC usano per impostazione predefinita un secondo modello psicoacustico (`psy_model = improved`; `classic` mantiene il primo). Si avvicina all'originale più del primo ed è ancora più lontano dei codificatori di riferimento.
 
 ## 📊 Stato del progetto
 
