@@ -45,7 +45,7 @@ GPL-3.0-or-later - see LICENSE
 | 技术栈 | C++20 |
 | 目标环境 | 计算模块上的 Linux |
 | 许可证 | GPL-3.0-or-later |
-| 测试 | 30 (`ctest`) |
+| 测试 | 31 (`ctest`) |
 
 ## 📡 项目简介
 
@@ -97,6 +97,10 @@ SYNWAVE 是一个数字 FM（87-108 MHz）与 DAB（174-230 MHz）发射机/激�
 - 设置和标签来自文本，见 `docs/examples/pad.conf`。
 
 尚未实现：每个字段多于一个数据子字段、其他字符到 EBU Latin 的转换，以及在 FIC 中通告该应用（这属于复用器）。尚未用接收机或外部分析仪试过。
+
+### 音频输入与流标题
+
+`include/synwave/stream_input.hpp` 为服务提供音频：循环播放的文件、TCP 上的原始 PCM、L16 或 L24 的 RTP、Icecast 风格的 HTTP 流，或用户自己的程序。不附带任何解码器：压缩流需要用户提供的程序。流或文本文件的标题会成为动态标签，外部 DAB+ 编码器可通过标准输入接收音频（仅限 Linux）。详情见 `docs/RUNNING.md`。
 
 ## 🔧 当前内容
 

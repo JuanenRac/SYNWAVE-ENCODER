@@ -45,7 +45,7 @@ GPL-3.0-or-later - see LICENSE
 | Tecnologia | C++20 |
 | Destino | Linux no módulo de computação |
 | Licença | GPL-3.0-or-later |
-| Testes | 30 (`ctest`) |
+| Testes | 31 (`ctest`) |
 
 ## 📡 O que é
 
@@ -97,6 +97,10 @@ O `include/synwave/dab_pad.hpp` envia um texto com o áudio: a etiqueta dinâmic
 - As definições e a etiqueta vêm de um texto, veja `docs/examples/pad.conf`.
 
 Por fazer: mais de um subcampo de dados por campo, a conversão de outros caracteres para EBU Latin e a sinalização da aplicação no FIC, que cabe ao multiplexador. Não foi experimentado com um recetor nem com um analisador externo.
+
+### Entradas de áudio e títulos do fluxo
+
+`include/synwave/stream_input.hpp` dá o áudio ao serviço: um ficheiro em ciclo, PCM em bruto por TCP, RTP com L16 ou L24, um fluxo HTTP do tipo Icecast ou um programa do utilizador. Não é incluído nenhum descodificador: os fluxos comprimidos precisam de um programa do utilizador. O título de um fluxo ou de um ficheiro de texto passa a ser a etiqueta dinâmica, e um codificador DAB+ externo pode ser alimentado pela sua entrada padrão (apenas Linux). Os detalhes estão em `docs/RUNNING.md`.
 
 ## 🔧 O que existe hoje
 

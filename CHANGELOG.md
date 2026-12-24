@@ -4,6 +4,10 @@ All notable changes to this project are documented here.
 
 ## [Unreleased]
 
+- Audio inputs of the service (`include/synwave/stream_input.hpp`): a looped file (WAV or raw), raw PCM over TCP, RTP with L16 or L24, an Icecast style HTTP stream through a decoder program of the user, or any program of the user that writes PCM. No decoder is included.
+- The external DAB+ encoder can be given the audio of an input on its standard input (`dab_input`, Linux only).
+- The dynamic label follows the title of a stream or a text file (`dls_file`), with DL Plus artist and title tags, and can be written to a file for another program (`label_out_file`).
+
 ### Changed
 
 - Codec page: the two ways of connecting an external DAB+ encoder (super frames on standard output to `synwave-encoderd`, EDI to the multiplexer), the licences to check, and what the codec interface does not do yet. No audio codec is included.

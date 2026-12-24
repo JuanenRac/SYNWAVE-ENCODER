@@ -45,7 +45,7 @@ GPL-3.0-or-later - see LICENSE
 | Technik | C++20 |
 | Ziel | Linux auf dem Rechenmodul |
 | Lizenz | GPL-3.0-or-later |
-| Tests | 30 (`ctest`) |
+| Tests | 31 (`ctest`) |
 
 ## 📡 Worum es geht
 
@@ -97,6 +97,10 @@ Ein Plug-in implementiert `Codec`, registriert eine Fabrik im Katalog und wird m
 - Einstellungen und Label kommen aus einem Text, siehe `docs/examples/pad.conf`.
 
 Nicht umgesetzt: mehr als ein Datenunterfeld je Feld, die Umsetzung anderer Zeichen nach EBU Latin und die Signalisierung der Anwendung im FIC, die zum Multiplexer gehört. Nicht mit einem Empfänger oder externen Analysator erprobt.
+
+### Audioeingänge und Titel aus dem Stream
+
+`include/synwave/stream_input.hpp` liefert dem Dienst das Audio: eine Datei in Schleife, unkomprimiertes PCM über TCP, RTP mit L16 oder L24, ein HTTP-Stream nach Icecast-Art oder ein Programm des Nutzers. Ein Decoder ist nicht enthalten: komprimierte Streams brauchen ein Programm des Nutzers. Der Titel eines Streams oder einer Textdatei wird zum dynamischen Label, und ein externer DAB+-Encoder kann über seine Standardeingabe gespeist werden (nur Linux). Einzelheiten in `docs/RUNNING.md`.
 
 ## 🔧 Was heute vorhanden ist
 

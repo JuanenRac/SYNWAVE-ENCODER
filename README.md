@@ -45,7 +45,7 @@ GPL-3.0-or-later - see LICENSE
 | Stack | C++20 |
 | Target | Linux on the compute module |
 | License | GPL-3.0-or-later |
-| Tests | 30 (`ctest`) |
+| Tests | 31 (`ctest`) |
 
 ## 📡 What it is
 
@@ -97,6 +97,10 @@ A plug-in implements `Codec`, registers a factory in the catalog and is chosen w
 - Settings and label come from a text, see `docs/examples/pad.conf`.
 
 Not done: more than one data sub-field per field, the conversion of other characters to EBU Latin, and the signalling of the application in the FIC, which belongs to the multiplexer. It has not been tried with a receiver or an external analyser.
+
+### Audio inputs and stream titles
+
+`include/synwave/stream_input.hpp` gives the service its audio: a looped file, raw PCM over TCP, RTP with L16 or L24, an Icecast style HTTP stream or a program of the user. No decoder is included: compressed streams need a program of the user. The title of a stream or of a text file becomes the dynamic label, and an external DAB+ encoder can be fed on its standard input (Linux only). The details are in `docs/RUNNING.md`.
 
 ## 🔧 What is here today
 

@@ -45,7 +45,7 @@ GPL-3.0-or-later - see LICENSE
 | Tecnología | C++20 |
 | Destino | Linux en el módulo de cómputo |
 | Licencia | GPL-3.0-or-later |
-| Pruebas | 30 (`ctest`) |
+| Pruebas | 31 (`ctest`) |
 
 ## 📡 Qué es
 
@@ -97,6 +97,10 @@ Un complemento implementa `Codec`, registra una fábrica en el catálogo y se el
 - Los ajustes y la etiqueta salen de un texto, véase `docs/examples/pad.conf`.
 
 Sin hacer: más de un subcampo de datos por campo, la conversión de otros caracteres a EBU Latin y la señalización de la aplicación en el FIC, que corresponde al multiplexor. No se ha probado con un receptor ni con un analizador externo.
+
+### Entradas de audio y títulos del flujo
+
+`include/synwave/stream_input.hpp` da el audio al servicio: un fichero en bucle, PCM sin comprimir por TCP, RTP con L16 o L24, un flujo HTTP de tipo Icecast o un programa del usuario. No se incluye ningún decodificador: los flujos comprimidos necesitan un programa del usuario. El título de un flujo o de un fichero de texto pasa a ser la etiqueta dinámica, y un codificador DAB+ externo puede recibir el audio por su entrada estándar (solo Linux). Los detalles están en `docs/RUNNING.md`.
 
 ## 🔧 Qué hay hoy
 
