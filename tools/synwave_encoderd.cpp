@@ -4,8 +4,9 @@
 // GPL-3.0-or-later - see LICENSE
 // =============================================================================
 
-// The encoder service: synwave-encoderd --config FILE [--check]. It runs until SIGINT or SIGTERM (or max_frames). --check
-// reads the configuration and the files it names and stops. Exit code 3 when silence_exit is on and an input has gone
+// The encoder service: synwave-encoderd --config FILE [--check] [--meter]. It runs until SIGINT or SIGTERM (or max_frames). --check
+// reads the configuration and the files it names and stops. --meter
+// draws the VU meters on standard error. Exit code 3 when silence_exit is on and an input has gone
 // silent. See docs/RUNNING.md.
 
 #include <chrono>
@@ -47,19 +48,22 @@ int main(int argc, char** argv) {
     using namespace synwave::encoder;
     std::string file;
     bool check_only = false;
+    bool meter = false;
     for (int i = 1; i < argc; ++i) {
         const std::string argument = argv[i];
         if (argument == "--config" && i + 1 < argc) {
             file = argv[++i];
         } else if (argument == "--check") {
             check_only = true;
+        } else if (argument == "--meter") {
+            meter = true;
         } else {
             file.clear();
             break;
         }
     }
     if (file.empty()) {
-        std::fprintf(stderr, "usage: synwave-encoderd --config FILE [--check]\n");
+        std::fprintf(stderr, "usage: synwave-encoderd --config FILE [--check] [--meter]\n");
         return 2;
     }
     std::ifstream input(file, std::ios::binary);
@@ -97,6 +101,9 @@ int main(int argc, char** argv) {
 
     std::int64_t start = steady_ms();
     std::int64_t next_report = 0;
+    std::int64_t next_levels = 0;
+    std::size_t drawn = 0;  // lines of the meter on the screen
+    bool levels_failed = false;
     while (stop_requested == 0 && (config.max_frames == 0 || encoder.frames() < config.max_frames)) {
         std::int64_t due = start + static_cast<std::int64_t>(encoder.frames()) * service::kFrameMs;
         if (config.realtime) {
@@ -116,6 +123,23 @@ int main(int argc, char** argv) {
             std::fprintf(stderr, "synwave-encoderd: the input has gone silent\n");
             return 3;
         }
+        if ((meter || !config.levels_file.empty()) && steady_ms() >= next_levels) {
+            next_levels = steady_ms() + config.levels_interval_ms;
+            if (!encoder.write_levels() && !levels_failed) {
+                levels_failed = true;
+                std::fprintf(stderr, "synwave-encoderd: cannot write the levels file\n");
+            }
+            if (meter) {
+                if (drawn != 0) {
+                    std::fprintf(stderr, "\x1b[%zuA", drawn);  // back to the first line of the meter
+                }
+                const auto lines = encoder.meter_lines();
+                for (const std::string& line : lines) {
+                    std::fprintf(stderr, "\r%s\x1b[K\n", line.c_str());
+                }
+                drawn = lines.size();
+            }
+        }
         if (steady_ms() >= next_report) {
             next_report = steady_ms() + config.status_interval_ms;
             if (!encoder.write_status()) {
@@ -124,6 +148,7 @@ int main(int argc, char** argv) {
         }
     }
     encoder.write_status();
+    encoder.write_levels();
     std::fprintf(stderr, "synwave-encoderd: stopped after %llu frames\n", static_cast<unsigned long long>(encoder.frames()));
     return 0;
 }

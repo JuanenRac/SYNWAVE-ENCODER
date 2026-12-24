@@ -100,7 +100,7 @@ Non fait : plus d'un sous-champ de données par champ, la conversion d'autres ca
 
 ### Entrées audio, EDI et données de programme
 
-`include/synwave/stream_input.hpp` fournit l'audio au service : un fichier en boucle, du PCM brut sur TCP, du RTP en L16 ou L24, de l'AES67 décrit par un fichier SDP, une carte son (USB comprise) via ALSA, un flux HTTP de type Icecast ou un programme de l'utilisateur. Une source à horloge propre est rééchantillonnée sur celle du service, les niveaux et le silence sont signalés, et aucun décodeur d'audio compressé n'est inclus. Le multiplexeur est alimenté en EDI sur TCP ou UDP, avec PFT et Reed-Solomon si on le souhaite. L'étiquette dynamique peut alterner le titre et des messages de la station, et les images viennent d'un dossier surveillé. Les détails sont dans `docs/RUNNING.md`.
+`include/synwave/stream_input.hpp` fournit l'audio au service : un fichier en boucle, du PCM brut sur TCP, du RTP en L16 ou L24, de l'AES67 décrit par un fichier SDP, une carte son (USB comprise) via ALSA, un flux HTTP de type Icecast ou un programme de l'utilisateur. Une source à horloge propre est rééchantillonnée sur celle du service, les vumètres (crête, RMS, crête maintenue, écrêtage) et le silence sont signalés, et aucun décodeur d'audio compressé n'est inclus. Le multiplexeur est alimenté en EDI sur TCP ou UDP, avec PFT et Reed-Solomon si on le souhaite. L'étiquette dynamique peut alterner le titre et des messages de la station, et les images viennent d'un dossier surveillé. Les détails sont dans `docs/RUNNING.md`.
 
 ## 🔧 Ce qui existe aujourd'hui
 
