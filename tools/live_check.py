@@ -11,13 +11,14 @@ into synwave-muxd (SYNWAVE-MUX) into an ETI(NI) file, which the software receive
 
 1. an AES67 stream of FFmpeg (RTP, L24, described by its SDP file), EDI out as UDP with PFT and Reed-Solomon, a label in
    EBU Latin with accented letters and a picture with category and link;
-2. the sound card input (arecord on the ALSA "null" device, which gives silence), EDI out as DSTI over TCP with time stamps;
-   the silence must be reported;
+2. the sound card input (arecord on the ALSA loopback card, into which aplay plays a tone), EDI out as DSTI over TCP with
+   time stamps; the silence after the tone must be reported;
 3. EDI as UDP read by the EDI analyzer of SYNWAVE-TOOLS.
 
 Usage: python3 tools/live_check.py build/synwave-encoderd path/to/synwave-muxd path/to/SYNWAVE-TOOLS
 """
 
+import concurrent.futures
 import json
 import os
 import pathlib
@@ -153,18 +154,36 @@ def aes67(folder, encoderd, muxd, tools, expect):
 
 
 def sound_card(folder, encoderd, muxd, tools, expect):
-    status = Chain(folder, encoderd, muxd, "tcp:127.0.0.1:9106",
-                   "source = aac\ndab_input = alsa:null\nsilence_after_s = 5\nedi_connect = 127.0.0.1:9106\n"
-                   "edi_protocol = dsti\nedi_timestamp_ms = 500\n").run()
+    # 8 s of a tone played into the ALSA loopback card (snd-aloop); the service records its other end, which gives silence
+    # before and after.
+    t = np.arange(RATE * 8) / RATE
+    (folder / "tone.raw").write_bytes(np.repeat(np.round(16000 * np.sin(2 * np.pi * 440 * t)).astype("<i2"), 2).tobytes())
+    player = None
+
+    def play():
+        time.sleep(2)
+        return subprocess.Popen(["aplay", "-q", "-D", "plughw:Loopback,0,0", "-t", "raw", "-f", "S16_LE", "-r", "48000",
+                                 "-c", "2", str(folder / "tone.raw")])
+
+    later = concurrent.futures.ThreadPoolExecutor(1).submit(play)
+    try:
+        status = Chain(folder, encoderd, muxd, "tcp:127.0.0.1:9106",
+                       "source = aac\ndab_input = alsa:plughw:Loopback,1,0\nsilence_after_s = 5\nedi_connect = 127.0.0.1:9106\n"
+                       "edi_protocol = dsti\nedi_timestamp_ms = 500\n").run()
+    finally:
+        player = later.result()
+        player.kill()
+        player.wait()
     print(json.dumps(status))
-    expect("ALSA: arecord runs without restarts", status["dab"]["input"]["kind"] == "alsa" and status["dab"]["input"]["restarts"] == 0,
-           str(status["dab"]["input"]))
-    expect("ALSA: silence reported", status["dab"]["level"]["silent"] is True, str(status["dab"]["level"]))
-    mux = json.loads((folder / "mux.json").read_text(encoding="utf-8"))
-    print(json.dumps(mux))
+    level = status["dab"]["input"]
+    expect("ALSA: arecord runs without restarts", level["kind"] == "alsa" and level["restarts"] == 0, str(level))
+    expect("ALSA: the drift buffer holds", level["overruns"] == 0 and abs(level["drift_ppm"]) < 500, str(level))
+    expect("ALSA: silence after the tone is reported", status["dab"]["level"]["silent"] is True, str(status["dab"]["level"]))
+    print((folder / "mux.json").read_text(encoding="utf-8"))
     theirs = dablin(folder / "out.eti")
-    expect("DSTI: dablin decodes what the multiplexer took", len(theirs) > 10 * RATE and np.abs(theirs).max() < 0.01,
-           "%.1f s" % (len(theirs) / RATE))
+    best = max((tone(theirs[at:at + RATE // 2, 0], 440) for at in range(0, len(theirs) - RATE // 2, RATE // 2)), default=0.0)
+    expect("DSTI: dablin hears the tone the multiplexer took", best > 0.3 and np.abs(theirs[-RATE:]).max() < 0.01,
+           "%.1f s, %.3f" % (len(theirs) / RATE, best))
 
 
 def analyzer(folder, encoderd, muxd, tools, expect):
@@ -176,9 +195,15 @@ def analyzer(folder, encoderd, muxd, tools, expect):
                               env={**os.environ, "PYTHONPATH": str(tools / "src")})
     time.sleep(1)
     subprocess.run([encoderd, "--config", str(folder / "encoderd.conf")], check=True, timeout=60)
-    out = reader.communicate(timeout=60)[0].decode(errors="replace")
-    print(out[:2500])
-    expect("EDI analyzer: 250 packets without errors", reader.returncode == 0, str(reader.returncode))
+    report = json.loads(reader.communicate(timeout=60)[0])
+    print(json.dumps(report)[:2500])
+    # A contribution stream has no FIC: the analyzer says so, and that is all it may say.
+    other = [i for i in report["issues"] if i["code"] not in
+             ("no-ensemble-information", "no-ensemble-label", "no-services", "sub-channel-not-described")]
+    carried = report["transport"]
+    expect("EDI analyzer: 250 stamped packets, none lost or damaged",
+           not other and carried["af_packets"] == 250 and carried["af_packets_lost"] == 0 and report["time"]["stamped_frames"] == 250,
+           str(other or carried))
 
 
 def main():
