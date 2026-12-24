@@ -70,7 +70,17 @@ int main() {
     CHECK(!decode_audio(stereo16, s16.data(), 6, out));
     AudioFormat three = stereo16;
     three.channels = 3;
-    CHECK(!decode_audio(three, s16.data(), 6, out));
+    CHECK(decode_audio(three, s16.data(), 6, out));
+    AudioFormat nine = three;
+    nine.channels = 9;
+    CHECK(!decode_audio(nine, s16.data(), 0, out));
+    // Down-mix: centre to both sides, the low frequency channel left out, nothing clips.
+    const std::vector<float> centre = synwave::encoder::downmix_to_stereo({0.0F, 0.0F, 1.0F, 1.0F, 0.0F, 0.0F}, 6);
+    CHECK(centre.size() == 2 && centre[0] == centre[1] && centre[0] > 0.28F && centre[0] < 0.30F);
+    const std::vector<float> full = synwave::encoder::downmix_to_stereo(std::vector<float>(8, 1.0F), 8);
+    CHECK(full.size() == 2 && full[0] <= 1.0001F && full[1] <= 1.0001F);
+    const std::vector<float> side = synwave::encoder::downmix_to_stereo({1.0F, 0.0F, 0.0F, 0.0F}, 4);
+    CHECK(side[0] > 0.5F && side[1] == 0.0F);
     three.channels = 0;
     CHECK(!decode_audio(three, s16.data(), 8, out));
     CHECK(decode_audio(stereo16, nullptr, 0, out));

@@ -45,7 +45,7 @@ GPL-3.0-or-later - see LICENSE
 | Stack | C++20 |
 | Target | Linux on the compute module |
 | License | GPL-3.0-or-later |
-| Tests | 34 (`ctest`) |
+| Tests | 37 (`ctest`) |
 
 ## 📡 What it is
 
@@ -102,13 +102,25 @@ Not done: more than one data sub-field per field and the signalling of the appli
 
 `include/synwave/stream_input.hpp` gives the service its audio: a looped file, raw PCM over TCP, RTP with L16 or L24, AES67 described by an SDP file, a sound card (USB included) through ALSA, an Icecast style HTTP stream or a program of the user. A source with its own clock is resampled to that of the service, VU meters (peak, RMS, held peak, clipping) and silence are reported, and no decoder of compressed audio is included. The multiplexer is fed with EDI over TCP or UDP, with PFT and Reed-Solomon if wanted. The dynamic label can take turns between the title and station messages, and the slideshow comes from a watched folder. The details are in `docs/RUNNING.md`.
 
+### Channel modes: support matrix
+
+| Mode | AAC LC / HE-AAC (DAB+) | HE-AAC v2 (DAB+) | Layer II (DAB) |
+|---|---|---|---|
+| `mono` | yes | no | yes |
+| `stereo` | yes | no | yes |
+| `joint_stereo` | yes | no | yes |
+| `dual_mono` | no | no | yes |
+| `parametric_stereo` | no | yes | no |
+
+`channel_mode` selects the mode (`auto` by default); a combination that cannot be coded is refused with its reason. DAB+ takes 48000 or 32000 samples per second, Layer II 48000 or 24000. Inputs of 3 to 8 channels can be mixed down to stereo (off by default). MPEG Surround is not implemented. `docs/SUPPORT_MATRIX.md` lists every bit rate, each decoded with a decoder that is not ours.
+
 ## 🔧 What is here today
 
-- Audio input: interleaved PCM (16-bit, 24-bit, 32-bit float; mono or stereo) converted to floats, with the allowed sample rates taken from a configuration text.
+- Audio input: interleaved PCM (16-bit, 24-bit, 32-bit float; 1 to 8 channels) converted to floats, with the allowed sample rates taken from a configuration text.
 - FM path: pre-emphasis of 50 us (default) or 75 us, or none, working at 96 kHz or more; audio at another rate has to be resampled first.
-- DAB+: a data model of ensemble, services, components and dynamic label text, with validation and a text reader, the packing of already coded access units into audio super frames, and the dynamic label with DL Plus tags as programme associated data. Audio coding in AAC LC, with HE-AAC (SBR) as an option that is off by default; no parametric stereo.
+- DAB+: a data model of ensemble, services, components and dynamic label text, with validation and a text reader, the packing of already coded access units into audio super frames, and the dynamic label with DL Plus tags as programme associated data. Audio coding in AAC LC, HE-AAC and HE-AAC v2, and in MPEG Layer II for classic DAB.
 - A multiband FM audio processor (48 kHz in, 192 kHz out), as a library tried on synthetic signals.
-- An AAC LC encoder of its own codes audio for DAB+ (`source = aac` in the service, at 48 kHz). AAC LC is meant for about 96 kbit/s and up in stereo; HE-AAC (SBR, off by default) is for about 32 to 80 kbit/s, and there is no parametric stereo; it was checked with software decoders, not by ear or with a receiver. AAC may need a patent licence (`docs/CODEC_STAGES.md`).
+- An AAC LC encoder of its own codes audio for DAB+ (`source = aac` in the service, at 48 kHz). AAC LC is meant for about 96 kbit/s and up in stereo; HE-AAC (SBR, off by default, always used at 48 kbit/s and below) is for about 32 to 80 kbit/s and HE-AAC v2 (parametric stereo, off by default) for about 24 to 48 kbit/s; it was checked with software decoders, not by ear or with a receiver. AAC may need a patent licence (`docs/CODEC_STAGES.md`).
 - A service runs both paths: DAB+ super frames with silent audio or from an external encoder chosen by the user, with dynamic label and slideshow, to a file or as EDI over TCP.
 - `synwave-dabframes` packs a file of access units, taken as opaque bytes, into DAB+ super frames for SYNWAVE-MUX and checks them; there is also a frame layer for classic DAB audio (MPEG Layer II). Neither codes audio. It can also put the dynamic label and the MOT slideshow into those super frames (not tried with a receiver).
 

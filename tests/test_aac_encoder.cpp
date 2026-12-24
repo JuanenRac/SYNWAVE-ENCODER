@@ -66,7 +66,7 @@ int main() {
                 aac::SuperFrameEncoder encoder;
                 const std::string problem = encoder.configure(rate, stereo, bitrate);
                 if (!problem.empty()) {
-                    CHECK(bitrate < 24 || (rate == 32000 && bitrate <= dabplus::kSbrAlwaysKbps));
+                    CHECK(bitrate < 24);
                     continue;
                 }
                 const std::vector<float> pcm = signal(encoder.samples() * 3, stereo ? 2 : 1, bitrate);
@@ -79,7 +79,7 @@ int main() {
                     const bool sbr = bitrate <= dabplus::kSbrAlwaysKbps;  // the rule of low bit rates
                     CHECK(read.params.sbr == sbr && !read.params.ps);
                     CHECK(read.params.stereo == stereo && read.params.dac_48k == (rate == 48000));
-                    CHECK(read.aus.size() == (sbr ? 3U : rate == 48000 ? 6U : 4U));
+                    CHECK(read.aus.size() == (sbr ? (rate == 48000 ? 3U : 2U) : rate == 48000 ? 6U : 4U));
                 }
             }
         }
@@ -107,6 +107,20 @@ int main() {
     bad[1] = std::numeric_limits<float>::infinity();
     bad[2] = 40.0F;
     CHECK(encoder.encode(bad.data(), {}, frame).empty());
+
+    // Both psychoacoustic models give super frames that pass the reader; they are not the same frames.
+    {
+        std::array<std::vector<std::uint8_t>, 2> coded;
+        for (const bool improved : {false, true}) {
+            aac::SuperFrameEncoder model;
+            CHECK(model.configure(48000, true, 96, false, false, true, improved).empty());
+            const std::vector<float> in = signal(model.samples(), 2, 7);
+            CHECK(model.encode(in.data(), {}, coded[improved ? 1 : 0]).empty());
+            dabplus::SuperFrame read;
+            CHECK(dabplus::read_super_frame(coded[improved ? 1 : 0], 96, read).empty());
+        }
+        CHECK(coded[0] != coded[1]);
+    }
 
     CHECK(!aac::validate(aac::Settings{44100, 2, 128}).empty());
     CHECK(!aac::validate(aac::Settings{48000, 3, 128}).empty());

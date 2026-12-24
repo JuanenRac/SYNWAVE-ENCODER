@@ -4,11 +4,14 @@
 // GPL-3.0-or-later - see LICENSE
 // =============================================================================
 // DAB+ audio super frames from raw PCM with SYNWAVE's own AAC LC encoder, offline.
-//   synwave-aacenc --bitrate 128 [--rate 48000] [--channels 2] [--sbr on [--ps on]] --in pcm_s16le.raw [--out programme.dabp]
-//                  [--loas units.loas]
+//   synwave-aacenc --bitrate 128 [--rate 48000|32000] [--channels 2] [--mode M] [--sbr on [--ps on]] --in pcm_s16le.raw
+//                  [--psy-model improved|classic] [--out programme.dabp] [--loas units.loas]
+// --channels is that of the input (1 to 8; more than two are mixed down), --mode that of the programme: mono, stereo (the
+// sides apart), joint_stereo (sum and difference where cheaper; the default for two channels) or parametric_stereo. The
+// input samples are at the rate of --rate.
 // --loas writes the same access units in a LATM/LOAS stream, which ordinary AAC decoders read (used to check the encoder).
-// --sbr on codes HE-AAC (48000 only, off unless given above 48 kbit/s, always used at 48 and below), --ps on with it HE-AAC v2 (parametric stereo, two channels only);
-// --loas is for AAC LC only.
+// --sbr on codes HE-AAC (off unless given above 48 kbit/s, always used at 48 and below), --ps on with it HE-AAC v2
+// (parametric stereo, two channels only). --loas is for AAC LC only.
 
 #include <algorithm>
 #include <chrono>
@@ -20,6 +23,7 @@
 #include <vector>
 
 #include "synwave/aac_encoder.hpp"
+#include "synwave/audio_input.hpp"
 
 namespace enc = synwave::encoder;
 
@@ -70,8 +74,10 @@ int main(int argc, char** argv) {
     std::string in;
     std::string out;
     std::string stream;
+    std::string mode;
     bool sbr = false;
     bool ps = false;
+    bool improved = true;
     for (int i = 1; i + 1 < argc; i += 2) {
         const std::string key = argv[i];
         const std::string value = argv[i + 1];
@@ -86,6 +92,10 @@ int main(int argc, char** argv) {
             sbr = value == "on";
         } else if (key == "--ps" && (value == "on" || value == "off")) {
             ps = value == "on";
+        } else if (key == "--psy-model" && (value == "improved" || value == "classic")) {
+            improved = value == "improved";
+        } else if (key == "--mode") {
+            mode = value;
         } else if (key == "--in") {
             in = value;
         } else if (key == "--out") {
@@ -96,8 +106,25 @@ int main(int argc, char** argv) {
             return fail("unknown option " + key);
         }
     }
-    if (channels < 1 || channels > 2) {
-        return fail("--channels must be 1 or 2");
+    if (channels < 1 || channels > enc::kMostChannels) {
+        return fail("--channels must be 1 to 8");
+    }
+    bool stereo = channels != 1;
+    bool mid_side = true;
+    if (mode == "mono") {
+        stereo = false;
+    } else if (mode == "stereo") {
+        stereo = true;
+        mid_side = false;
+    } else if (mode == "joint_stereo") {
+        stereo = true;
+    } else if (mode == "parametric_stereo") {
+        stereo = true;
+        ps = true;
+    } else if (mode == "dual_mono") {
+        return fail("DAB+ has no dual mono mode (ETSI TS 102 563); Layer II has one (synwave-mp2enc)");
+    } else if (!mode.empty()) {
+        return fail("unknown --mode " + mode);
     }
     std::ifstream file(in, std::ios::binary);
     if (!file) {
@@ -114,10 +141,12 @@ int main(int argc, char** argv) {
         return fail("--loas is for AAC LC only");
     }
     enc::aac::SuperFrameEncoder encoder;
-    const std::string problem = encoder.configure(rate, channels == 2, bitrate, sbr, ps);
+    const std::string problem = encoder.configure(rate, stereo, bitrate, sbr, ps, mid_side, improved);
     if (!problem.empty()) {
         return fail(problem);
     }
+    pcm = enc::remix(pcm, channels, stereo ? 2U : 1U);
+    channels = stereo ? 2 : 1;
     std::ofstream frames(out, std::ios::binary);
     std::ofstream units(stream, std::ios::binary);
     const std::size_t per_frame = encoder.samples() * channels;

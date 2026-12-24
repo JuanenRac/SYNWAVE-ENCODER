@@ -9,13 +9,18 @@ SYNWAVE-ENCODER has two ways to get coded audio: **an AAC LC encoder of its own*
 start, short and stop windows, mid/side stereo per band, a simple masking model and one loop for the six (or four) access
 units of a super frame, so the bytes go where the audio needs them. PAD data goes in front of each access unit.
 
+`psy_model` (`--psy-model`) chooses how the noise is shared out. `improved`, the default, lets the masking fall faster towards
+higher frequencies, gives each band back the energy that coarse quantisation takes or adds (by moving its scale factor) and,
+from 24 to under 32 kbit/s a channel, starts the SBR band lower. `classic` is the first model. Both were compared with
+`tools/compare_references.py` only: by figures, not by ear.
+
 **AAC LC is the default** and wants higher bit rates than a usual DAB+ service: about 96 kbit/s or more for stereo. It
 accepts lower rates and narrows the audio bandwidth.
 
 **HE-AAC (spectral band replication) is there too: off unless asked for above 48 kbit/s, always used at 48 kbit/s and below.** The core then codes the audio below a crossover
-(6.4 to 8.25 kHz, by the bit rate) at 24 kHz, and `sbr_encoder.hpp` describes the band above it (up to 15.4 to 18.4 kHz):
+(5.6 to 8.25 kHz, by the bit rate) at 24 kHz, and `sbr_encoder.hpp` describes the band above it (up to 15.4 to 18.4 kHz):
 one or four envelopes a frame, noise floors and inverse filtering, the two channels apart. It is meant for about 32 to
-80 kbit/s. There is no channel coupling, no added sinusoid and no 32 kHz output. A super frame whose description of the
+80 kbit/s. There is no channel coupling, and no added sinusoid. With 32 kHz audio the core runs at 16 kHz. A super frame whose description of the
 high band does not fit is sent without it.
 
 **Parametric stereo (HE-AAC v2) is there as well, off unless asked for**, and only with SBR and a stereo programme.
@@ -26,8 +31,9 @@ opposite phase in the two channels cancels out. It is a description of the image
 each is not kept.
 
 **The rule of low bit rates:** at 48 kbit/s and below every DAB+ super frame that the encoder or the service makes has SBR,
-whatever `sbr` says, so these streams are never plain AAC LC. It needs 48000 samples per second, and the lowest rates
-that HE-AAC cannot code (8 kbit/s; 16 kbit/s in stereo without `ps`) are refused.
+whatever `sbr` says, so these streams are never plain AAC LC. The lowest rates that do not fit (stereo at 8 kbit/s and
+48 kHz, parametric stereo under 16 kbit/s) are refused. The rates that fit are not all worth using: under about 24 kbit/s
+the sound is poor.
 
 In the service: `source = aac`, `bitrate_kbps`, `sbr` and `ps` (both `off` unless set) and `dab_input` (any input of the
 service, or `fm`).
@@ -176,28 +182,41 @@ label again when it changes.
 ## Layer II
 
 Classic DAB audio is MPEG audio Layer II (ETSI TS 103 466). `include/synwave/mp2_encoder.hpp` codes it: 48 kHz (frames of
-24 ms) or 24 kHz (48 ms), one channel or stereo, every bit rate that DAB allows, with its own masking model, the CRC of the
+24 ms) or 24 kHz (48 ms), one channel, stereo, joint stereo (intensity coding above a band that moves from frame to frame) or
+dual channel (two independent programmes), every bit rate that DAB allows, with its own masking model, the CRC of the
 side information, the scale factor CRC of DAB and the programme associated data at the end of each frame. The analysis
-window is the table of the standard. There is no joint stereo. A frame leaves one frame late, because it carries the check
+window is the table of the standard. A frame leaves one frame late, because it carries the check
 of the scale factors of the next one.
 
 In the service: `source = mp2` with `dab_input`, `bitrate_kbps` and `mp2_sample_rate`; the multiplexer signals the
 component as `dab`. Offline:
 
 ```sh
-build/synwave-mp2enc --bitrate 160 --channels 2 --in audio.raw --out programme.mp2
+build/synwave-mp2enc --bitrate 160 --mode joint_stereo --channels 2 --in audio.raw --out programme.mp2
 ```
 
 The frames of an external Layer II encoder can be checked (header and size) with `dab_mp2.hpp` and given to the multiplexer
-as they are: their CRCs are not checked and PAD is not inserted into them. At 24 kHz nothing aligns the two halves of a
-frame with the frame counter of the multiplex, with either encoder.
+as they are: their CRCs are not checked and PAD is not inserted into them.
+
+At 24 kHz a frame lasts two logical frames of the multiplex and its first half belongs in an even one. The service waits for
+it when it sends its own frames; nothing aligns the frames of an external encoder.
+
+## Channel modes and input layouts
+
+`channel_mode` of the service (`--mode` of the offline tools) is `auto` (mono or stereo as `stereo` says), `mono`, `stereo`
+(the two sides apart), `joint_stereo`, `dual_mono` or `parametric_stereo`. DAB+ has no dual mono mode, Layer II has no
+parametric stereo, and MPEG Surround is not implemented in any codec. A combination that cannot be coded is refused with its
+reason. `docs/SUPPORT_MATRIX.md` lists every codec, mode, sample rate and bit rate, each decoded by a decoder that is not
+ours (`tools/mode_check.py`). The tools take 1 to 8 input channels; the service takes more than two only with
+`dab_input_downmix = on` (or `fm_input_downmix`), which mixes them down to stereo after ITU-R BS.775 and leaves the LFE
+channel out.
 
 ## What is still missing
 
 - HE-AAC: tuning by listening, added sinusoids for tones that the copy of the low band misses, channel coupling, a finer
-  time grid for transients, coding along time and 32 kHz output.
+  time grid for transients and coding along time.
 - HE-AAC v2: the phase parameters, the finer band grids and quantisers, more than one set of parameters a frame.
-- Layer II: joint stereo and tuning by listening.
+- Layer II: tuning by listening.
 - AAC LC: temporal noise shaping, resampling of other input rates and tuning by listening.
 
 ## Patents

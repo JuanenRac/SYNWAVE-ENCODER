@@ -45,7 +45,7 @@ GPL-3.0-or-later - see LICENSE
 | Technik | C++20 |
 | Ziel | Linux auf dem Rechenmodul |
 | Lizenz | GPL-3.0-or-later |
-| Tests | 34 (`ctest`) |
+| Tests | 37 (`ctest`) |
 
 ## 📡 Worum es geht
 
@@ -102,13 +102,25 @@ Nicht umgesetzt: mehr als ein Datenunterfeld je Feld und die Signalisierung der 
 
 `include/synwave/stream_input.hpp` liefert dem Dienst das Audio: eine Datei in Schleife, unkomprimiertes PCM über TCP, RTP mit L16 oder L24, AES67 nach einer SDP-Datei, eine Soundkarte (auch USB) über ALSA, ein HTTP-Stream nach Icecast-Art oder ein Programm des Nutzers. Eine Quelle mit eigenem Takt wird auf den des Dienstes umgetastet, Aussteuerungsanzeigen (Spitze, RMS, gehaltene Spitze, Übersteuerung) und Stille werden gemeldet, und ein Decoder für komprimiertes Audio ist nicht enthalten. Der Multiplexer wird mit EDI über TCP oder UDP versorgt, auf Wunsch mit PFT und Reed-Solomon. Das dynamische Label kann zwischen Titel und Sendermeldungen wechseln, die Bilder kommen aus einem überwachten Ordner. Einzelheiten in `docs/RUNNING.md`.
 
+### Kanalmodi: Unterstützungsmatrix
+
+| Modus | AAC LC / HE-AAC (DAB+) | HE-AAC v2 (DAB+) | Layer II (DAB) |
+|---|---|---|---|
+| `mono` | ja | nein | ja |
+| `stereo` | ja | nein | ja |
+| `joint_stereo` | ja | nein | ja |
+| `dual_mono` | nein | nein | ja |
+| `parametric_stereo` | nein | ja | nein |
+
+`channel_mode` wählt den Modus (ab Werk `auto`); eine Kombination, die nicht codiert werden kann, wird mit Begründung abgelehnt. DAB+ nimmt 48000 oder 32000 Abtastwerte pro Sekunde, Layer II 48000 oder 24000. Eingänge mit 3 bis 8 Kanälen lassen sich auf Stereo heruntermischen (ab Werk aus). MPEG Surround ist nicht umgesetzt. `docs/SUPPORT_MATRIX.md` führt jede Bitrate auf, jeweils mit einem fremden Decoder decodiert.
+
 ## 🔧 Was heute vorhanden ist
 
-- Audioeingang: verschachteltes PCM (16 Bit, 24 Bit, 32 Bit Gleitkomma; Mono oder Stereo), in Gleitkommawerte umgewandelt; die zulässigen Abtastraten stammen aus einem Konfigurationstext.
+- Audioeingang: verschachteltes PCM (16 Bit, 24 Bit, 32 Bit Gleitkomma; 1 bis 8 Kanäle), in Gleitkommawerte umgewandelt; die zulässigen Abtastraten stammen aus einem Konfigurationstext.
 - FM-Pfad: Preemphasis von 50 us (Standard) oder 75 us oder keine, arbeitet bei 96 kHz oder mehr; Audio mit anderer Rate muss vorher neu abgetastet werden.
-- DAB+: ein Datenmodell aus Ensemble, Diensten, Komponenten und dynamischem Labeltext, mit Validierung und Textleser, das Verpacken bereits codierter Access Units in Audio-Superframes und das dynamische Label mit DL-Plus-Tags als programmbegleitende Daten. Audiocodierung in AAC LC, mit HE-AAC (SBR) als Option, die ab Werk aus ist; ohne parametrisches Stereo.
+- DAB+: ein Datenmodell aus Ensemble, Diensten, Komponenten und dynamischem Labeltext, mit Validierung und Textleser, das Verpacken bereits codierter Access Units in Audio-Superframes und das dynamische Label mit DL-Plus-Tags als programmbegleitende Daten. Audiocodierung in AAC LC, HE-AAC und HE-AAC v2 sowie in MPEG Layer II für klassisches DAB.
 - Ein Multiband-Audioprozessor für FM (48 kHz Eingang, 192 kHz Ausgang) als Bibliothek, mit synthetischen Signalen erprobt.
-- Ein eigener AAC-LC-Encoder codiert Audio für DAB+ (`source = aac` im Dienst, mit 48 kHz). AAC LC ist für etwa 96 kbit/s und mehr in Stereo gedacht, HE-AAC (SBR, ab Werk aus) für etwa 32 bis 80 kbit/s; parametrisches Stereo fehlt; geprüft wurde er mit Software-Decodern, nicht nach Gehör oder mit einem Empfänger. AAC kann eine Patentlizenz erfordern (`docs/CODEC_STAGES.md`).
+- Ein eigener AAC-LC-Encoder codiert Audio für DAB+ (`source = aac` im Dienst, mit 48 kHz). AAC LC ist für etwa 96 kbit/s und mehr in Stereo gedacht, HE-AAC (SBR, ab Werk aus, bei 48 kbit/s und darunter immer verwendet) für etwa 32 bis 80 kbit/s und HE-AAC v2 (parametrisches Stereo, ab Werk aus) für etwa 24 bis 48 kbit/s; geprüft wurde mit Software-Decodern, nicht nach Gehör oder mit einem Empfänger. AAC kann eine Patentlizenz erfordern (`docs/CODEC_STAGES.md`).
 - Ein Dienst betreibt beide Wege: DAB+-Superframes mit stummem Audio oder aus einem vom Benutzer gewählten externen Encoder, mit Dynamic Label und Slideshow, in eine Datei oder als EDI über TCP.
 - `synwave-dabframes` packt eine Datei mit Access Units, als undurchsichtige Bytes behandelt, in DAB+-Superframes für SYNWAVE-MUX und prüft sie; außerdem gibt es eine Rahmenschicht für klassisches DAB-Audio (MPEG Layer II). Keines codiert Audio. Es kann außerdem das dynamische Label und die MOT-Diashow in diese Superframes einsetzen (nicht mit einem Empfänger erprobt).
 

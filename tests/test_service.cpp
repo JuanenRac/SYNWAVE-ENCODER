@@ -215,7 +215,74 @@ int test_coded_paths(const std::filesystem::path& dir) {
               static_cast<unsigned char>(out[1]) == (std::string(rate) == "48000" ? 0xFC : 0xF4));
         CHECK(s.status().find("\"source\":\"mp2\"") != std::string::npos);
     }
+    // At 24 kHz the first half of a frame goes in an even logical frame: nothing is sent in the second one, which is odd.
+    {
+        CHECK(service::parse_config("source = mp2\nbitrate_kbps = 128\ndab_input = file:audio.raw\nsuperframe_file = even.mp2\n"
+                                    "mp2_sample_rate = 24000\n",
+                                    c)
+                  .empty());
+        service::Service s;
+        CHECK(s.open(c, dir.string()).empty());
+        s.tick(0);
+        s.tick(24);
+        CHECK(load(dir / "even.mp2").empty());
+        s.tick(48);
+        CHECK(load(dir / "even.mp2").size() == 384);
+    }
+    // Channel modes: what each needs, and what it says in the frames.
+    for (const char* bad : {"source = aac\ndab_input = file:audio.raw\nchannel_mode = dual_mono",
+                            "source = mp2\ndab_input = file:audio.raw\nchannel_mode = parametric_stereo",
+                            "source = mp2\ndab_input = file:audio.raw\nchannel_mode = mono\nstereo = on",
+                            "source = aac\ndab_input = file:audio.raw\nchannel_mode = surround",
+                            "source = mp2\ndab_input = file:audio.raw\ndab_sample_rate = 32000",
+                            "source = mp2\ndab_input = file:audio.raw\ndab_input_channels = 6"}) {
+        CHECK(!service::parse_config(bad, c).empty());
+    }
+    CHECK(service::parse_config("source = aac\ndab_input = file:audio.raw\npsy_model = classic\n", c).empty() && !c.psy_improved);
+    CHECK(!service::parse_config("source = aac\ndab_input = file:audio.raw\npsy_model = best\n", c).empty());
+    for (const auto& [mode, bits] : {std::pair<const char*, int>{"stereo", 0}, {"dual_mono", 2}, {"mono", 3}}) {
+        CHECK(service::parse_config("source = mp2\nbitrate_kbps = 128\ndab_input = file:audio.raw\nsuperframe_file = m.mp2\n"
+                                    "channel_mode = " + std::string(mode) + "\n",
+                                    c)
+                  .empty());
+        service::Service s;
+        CHECK(s.open(c, dir.string()).empty());
+        for (int i = 0; i < 10; ++i) {
+            s.tick(i * 24);
+        }
+        const std::string out = load(dir / "m.mp2");
+        CHECK(out.size() > 384 && (static_cast<unsigned char>(out[3]) >> 6) == bits);
+    }
+    // Six channels of input, mixed down.
+    CHECK(service::parse_config("source = mp2\nbitrate_kbps = 128\ndab_input = file:audio.raw\nsuperframe_file = six.mp2\n"
+                                "dab_input_channels = 6\ndab_input_downmix = on\n",
+                                c)
+              .empty());
+    {
+        service::Service s;
+        CHECK(s.open(c, dir.string()).empty());
+        for (int i = 0; i < 10; ++i) {
+            s.tick(i * 24);
+        }
+        CHECK(!load(dir / "six.mp2").empty());
+    }
 #ifndef SYNWAVE_NO_AAC_ENCODER
+    for (const auto& [mode, stereo] : {std::pair<const char*, bool>{"mono", false}, {"stereo", true}, {"joint_stereo", true}}) {
+        CHECK(service::parse_config("source = aac\nbitrate_kbps = 64\ndab_input = file:audio.raw\nsuperframe_file = m.dabp\n"
+                                    "dab_sample_rate = 32000\nchannel_mode = " + std::string(mode) + "\n",
+                                    c)
+                  .empty());
+        service::Service s;
+        CHECK(s.open(c, dir.string()).empty());
+        for (int i = 0; i < 60; ++i) {
+            s.tick(i * 24);
+        }
+        const std::string out = load(dir / "m.dabp");
+        CHECK(out.size() >= 960);
+        dabplus::SuperFrame frame;
+        CHECK(dabplus::read_super_frame(Bytes(out.begin(), out.begin() + 960), 64, frame).empty());
+        CHECK(!frame.params.dac_48k && frame.params.stereo == stereo && !frame.params.ps);
+    }
     CHECK(service::parse_config("source = aac\nbitrate_kbps = 32\nsbr = on\nps = on\ndab_input = file:audio.raw\n"
                                 "superframe_file = v2.dabp\n",
                                 c)

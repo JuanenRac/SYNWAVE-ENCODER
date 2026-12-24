@@ -7,13 +7,18 @@ All notable changes to this project are documented here.
 ### Added
 
 - HE-AAC v2 (parametric stereo) in the AAC encoder (`include/synwave/ps_encoder.hpp`), off unless asked for: `ps = on` with `sbr = on` in the service, `--ps on` in `synwave-aacenc`. Ten bands of intensity difference and coherence, one set a frame, and an energy keeping down-mix; no phase parameters. The two code books are established and checked against a decoder used as a black box (`tools/derive_ps_tables.py`). Checked with software decoders only.
-- MPEG Layer II encoder for classic DAB (`include/synwave/mp2_encoder.hpp`, ETSI TS 103 466): 48 and 24 kHz, one channel or stereo, every DAB bit rate, with the CRC of the side information, the scale factor CRC and the programme associated data; `source = mp2` in the service and the offline tool `synwave-mp2enc`. No joint stereo. Checked with software decoders only.
+- MPEG Layer II encoder for classic DAB (`include/synwave/mp2_encoder.hpp`, ETSI TS 103 466): 48 and 24 kHz, one channel or stereo, every DAB bit rate, with the CRC of the side information, the scale factor CRC and the programme associated data; `source = mp2` in the service and the offline tool `synwave-mp2enc`. Checked with software decoders only.
 - The AAC and Layer II encoders are measured beside FFmpeg and fdkaac in CI (`tools/compare_references.py`), and the chain check runs HE-AAC v2 and Layer II through the multiplexer into the dablin receiver.
+- Channel modes, chosen with `channel_mode` in the service and `--mode` in the offline tools: `auto`, `mono`, `stereo`, `joint_stereo` (Layer II intensity stereo, AAC mid/side), `dual_mono` (Layer II only) and `parametric_stereo`. A combination that cannot be coded is refused with its reason; `docs/SUPPORT_MATRIX.md` lists every codec, mode, sample rate and bit rate, each decoded by a decoder that is not ours (`tools/mode_check.py`, run in CI). MPEG Surround is not implemented.
+- Inputs of 3 to 8 channels mixed down to stereo (ITU-R BS.775), off unless `dab_input_downmix` or `fm_input_downmix` is `on`.
+- `dab_sample_rate = 32000` for DAB+ audio, HE-AAC included.
 - `http:` inputs follow redirections, at most five, to an address of the internet or to the configured host; one that points to another machine of the computer or of its network is refused.
 
 ### Changed
 
-- The DAB+ audio of the encoder and of the service always has SBR at 48 kbit/s and below, also when `sbr` is off: these rates are no longer coded as plain AAC LC. They need 48 kHz, and 8 kbit/s (16 kbit/s in stereo without `ps`) is refused.
+- A second psychoacoustic model for AAC LC and HE-AAC, the default (`psy_model = improved`; `classic` keeps the first): in the comparison of `tools/compare_references.py` the decoded audio is closer to the source than with the first one, and still further from it than with the reference encoders.
+- The DAB+ audio of the encoder and of the service always has SBR at 48 kbit/s and below, also when `sbr` is off: these rates are no longer coded as plain AAC LC. Stereo at 8 kbit/s and 48 kHz, and parametric stereo under 16 kbit/s, are refused. `synwave-dabframes` follows the same rule and refuses `--sbr off` at these rates.
+- At 24 kHz the service starts each Layer II frame in an even logical frame of the multiplex.
 
 ### Fixed
 

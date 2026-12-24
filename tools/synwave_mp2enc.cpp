@@ -4,7 +4,10 @@
 // GPL-3.0-or-later - see LICENSE
 // =============================================================================
 // Classic DAB audio frames (MPEG Layer II) from raw 48 kHz 16 bit PCM with SYNWAVE's own encoder, offline.
-//   synwave-mp2enc --bitrate 128 [--channels 2] [--rate 48000|24000] --in pcm_s16le.raw --out programme.mp2
+//   synwave-mp2enc --bitrate 128 [--mode mono|stereo|joint_stereo|dual_mono] [--channels 2] [--rate 48000|24000]
+//                  --in pcm_s16le.raw --out programme.mp2
+// --channels is that of the input (1 to 8; more than two are mixed down); --mode that of the frames (without it mono input
+// gives mono and anything else stereo). With dual_mono the left and right of the input are two programmes.
 // --rate is that of the frames: with 24000 the 48 kHz input is halved first. The frames are what SYNWAVE-MUX reads as the
 // file of a DAB sub-channel; the first one is silence, as a frame leaves one frame after its audio.
 
@@ -16,6 +19,7 @@
 #include <string>
 #include <vector>
 
+#include "synwave/audio_input.hpp"
 #include "synwave/mp2_encoder.hpp"
 
 namespace mp2 = synwave::encoder::mp2;
@@ -34,6 +38,7 @@ int main(int argc, char** argv) {
     unsigned channels = 2;
     std::string in;
     std::string out;
+    std::string mode;
     for (int i = 1; i + 1 < argc; i += 2) {
         const std::string key = argv[i];
         const std::string value = argv[i + 1];
@@ -44,6 +49,8 @@ int main(int argc, char** argv) {
             header.sample_rate_hz = number;
         } else if (key == "--channels") {
             channels = number;
+        } else if (key == "--mode") {
+            mode = value;
         } else if (key == "--in") {
             in = value;
         } else if (key == "--out") {
@@ -52,10 +59,23 @@ int main(int argc, char** argv) {
             return fail("unknown option " + key);
         }
     }
-    if (channels < 1 || channels > 2) {
-        return fail("--channels must be 1 or 2");
+    if (channels < 1 || channels > synwave::encoder::kMostChannels) {
+        return fail("--channels must be 1 to 8");
     }
-    header.mode = channels == 2 ? mp2::Mode::Stereo : mp2::Mode::SingleChannel;
+    if (mode.empty()) {
+        mode = channels == 1 ? "mono" : "stereo";
+    }
+    if (mode == "mono") {
+        header.mode = mp2::Mode::SingleChannel;
+    } else if (mode == "stereo") {
+        header.mode = mp2::Mode::Stereo;
+    } else if (mode == "joint_stereo") {
+        header.mode = mp2::Mode::JointStereo;
+    } else if (mode == "dual_mono") {
+        header.mode = mp2::Mode::DualChannel;
+    } else {
+        return fail(mode == "parametric_stereo" ? "Layer II has no parametric stereo" : "unknown --mode " + mode);
+    }
     mp2::Encoder encoder;
     const std::string problem = encoder.configure(header);
     if (!problem.empty()) {
@@ -72,6 +92,8 @@ int main(int argc, char** argv) {
                                                      (static_cast<std::uint8_t>(raw[2 * i + 1]) << 8));
         pcm[i] = static_cast<float>(static_cast<std::int16_t>(word)) / 32767.0F;
     }
+    pcm = synwave::encoder::remix(pcm, channels, encoder.channels());
+    channels = encoder.channels();
     std::ofstream frames(out, std::ios::binary);
     if (!frames) {
         return fail("cannot write --out");
