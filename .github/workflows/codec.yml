@@ -1,0 +1,78 @@
+# =============================================================================
+# SYNWAVE - AAC encoder checks
+# Copyright (C) 2026 JuanenRac (Electro Hobby 3D) <electrohobby3d@gmail.com>
+# GPL-3.0-or-later - see LICENSE
+# =============================================================================
+# The AAC encoder against decoders that are not ours (libfaad2 for the code books, FFmpeg for the output), and ten of them at
+# once on ARM64. The decoders are test tools of this job only: nothing of them is linked into or shipped with SYNWAVE.
+
+name: AAC encoder
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: ${{ github.ref != 'refs/heads/main' }}
+
+jobs:
+  quality:
+    name: Code books and quality with independent decoders
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    steps:
+      - name: Check out repository
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Install the test decoders
+        run: sudo apt-get update && sudo apt-get install -y ffmpeg libfaad2 python3-numpy
+      - name: Check the code books against the decoder
+        run: /usr/bin/python3 tools/derive_aac_tables.py --check
+      - name: Build
+        run: |
+          cmake -S . -B build -DCMAKE_BUILD_TYPE=Release
+          cmake --build build --parallel 4 --target synwave-aacenc
+      - name: Code, decode and measure
+        run: /usr/bin/python3 tools/codec_quality.py build/synwave-aacenc --report quality.md && cat quality.md >> "$GITHUB_STEP_SUMMARY"
+
+  arm64:
+    name: Ten encoders at once on ARM64
+    runs-on: ubuntu-24.04-arm
+    timeout-minutes: 20
+    steps:
+      - name: Check out repository
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Build and test
+        run: |
+          cmake -S . -B build -DCMAKE_BUILD_TYPE=Release
+          cmake --build build --parallel 4 --target synwave-aacenc test_aac_encoder test_service
+          ctest --test-dir build -R 'test_aac_encoder|test_service' --output-on-failure
+      - name: Ten instances, one minute of stereo noise and tones each, 128 kbit/s
+        run: |
+          python3 - <<'PY'
+          import array, math, random, subprocess, sys
+          rng = random.Random(1)
+          second = array.array("h")
+          for n in range(48000):
+              for c in range(2):
+                  second.append(int(9000 * math.sin(n * 0.031 * (c + 1)) + rng.uniform(-5000, 5000)))
+          open("load.raw", "wb").write(second.tobytes() * 60)
+          runs = [subprocess.Popen(["build/synwave-aacenc", "--bitrate", "128", "--in", "load.raw"], stdout=subprocess.PIPE, text=True)
+                  for _ in range(10)]
+          factors = [float(r.communicate()[0].split("realtime_factor=")[1]) for r in runs]
+          line = "10 instances: slowest %.1f, fastest %.1f times real time" % (min(factors), max(factors))
+          print(line)
+          import os
+          open(os.environ["GITHUB_STEP_SUMMARY"], "a").write(line + "\n")
+          sys.exit(0 if min(factors) >= 2.0 else 1)
+          PY
+          nproc && lscpu | head -20

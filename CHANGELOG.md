@@ -4,6 +4,9 @@ All notable changes to this project are documented here.
 
 ## [Unreleased]
 
+- AAC LC encoder of SYNWAVE's own for DAB+ (`include/synwave/aac_encoder.hpp`): 960 sample frames at 48 or 32 kHz, mono or stereo, block switching, mid/side stereo, a masking model and a rate loop over each audio super frame, with PAD data. No HE-AAC or parametric stereo yet, so it is meant for about 96 kbit/s and up in stereo. AAC may need a patent licence: see `docs/CODEC_STAGES.md`.
+- `synwave-aacenc`: DAB+ super frames from raw PCM, offline.
+- The Huffman code books are established and checked against a decoder used as a black box (`tools/derive_aac_tables.py`), and the output of the encoder is decoded and measured with FFmpeg in CI (`tools/codec_quality.py`), with ten encoders at once on ARM64.
 - Audio inputs of the service (`include/synwave/stream_input.hpp`): a looped file (WAV or raw), raw PCM over TCP, RTP with L16 or L24, an Icecast style HTTP stream through a decoder program of the user, or any program of the user that writes PCM. No decoder is included.
 - The external DAB+ encoder can be given the audio of an input on its standard input (`dab_input`, Linux only).
 - The dynamic label follows the title of a stream or a text file (`dls_file`), with DL Plus artist and title tags, and can be written to a file for another program (`label_out_file`).

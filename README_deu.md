@@ -45,7 +45,7 @@ GPL-3.0-or-later - see LICENSE
 | Technik | C++20 |
 | Ziel | Linux auf dem Rechenmodul |
 | Lizenz | GPL-3.0-or-later |
-| Tests | 31 (`ctest`) |
+| Tests | 32 (`ctest`) |
 
 ## 📡 Worum es geht
 
@@ -59,7 +59,7 @@ SYNWAVE ist ein Projekt für einen digitalen FM- (87-108 MHz) und DAB-Sender und
   <img src="images/architecture.svg" alt="Architektur" width="100%">
 </p>
 
-Es übernimmt Samples von SYNWAVE-MEDIA und übergibt Frames an SYNWAVE-MUX. Das Gerät enthält keinen DAB+-Codec: ein DAB-Multiplex kommt bereits kodiert an (ETI oder EDI), und jeder Nutzer kann einen DAB+-Encoder ergänzen. Ein Multiband-Audioprozessor für FM ist als Bibliothek geschrieben und bisher nur auf einem Computer gelaufen.
+Es übernimmt Samples von SYNWAVE-MEDIA und übergibt Frames an SYNWAVE-MUX. DAB+-Audio kann der eigene AAC-LC-Encoder oder ein externer Encoder codieren, und ein Multiplex kann auch bereits kodiert ankommen (ETI oder EDI). Ein Multiband-Audioprozessor für FM ist als Bibliothek geschrieben und bisher nur auf einem Computer gelaufen.
 
 ### Umfang des ersten Laborschritts
 
@@ -106,10 +106,10 @@ Nicht umgesetzt: mehr als ein Datenunterfeld je Feld, die Umsetzung anderer Zeic
 
 - Audioeingang: verschachteltes PCM (16 Bit, 24 Bit, 32 Bit Gleitkomma; Mono oder Stereo), in Gleitkommawerte umgewandelt; die zulässigen Abtastraten stammen aus einem Konfigurationstext.
 - FM-Pfad: Preemphasis von 50 us (Standard) oder 75 us oder keine, arbeitet bei 96 kHz oder mehr; Audio mit anderer Rate muss vorher neu abgetastet werden.
-- DAB+: ein Datenmodell aus Ensemble, Diensten, Komponenten und dynamischem Labeltext, mit Validierung und Textleser, das Verpacken bereits codierter Access Units in Audio-Superframes und das dynamische Label mit DL-Plus-Tags als programmbegleitende Daten. Keine DAB+-Audiocodierung.
+- DAB+: ein Datenmodell aus Ensemble, Diensten, Komponenten und dynamischem Labeltext, mit Validierung und Textleser, das Verpacken bereits codierter Access Units in Audio-Superframes und das dynamische Label mit DL-Plus-Tags als programmbegleitende Daten. Audiocodierung in AAC LC (ohne HE-AAC und parametrisches Stereo).
 - Ein Multiband-Audioprozessor für FM (48 kHz Eingang, 192 kHz Ausgang) als Bibliothek, mit synthetischen Signalen erprobt.
-- Ein Codec-Verzeichnis in C++, das meldet, dass noch kein Codec vorhanden ist, und die oben beschriebene einsteckbare Codec-Schnittstelle. Es gibt keinen echten Audio-Codec.
-- Ein Dienst betreibt beide Wege: DAB+-Superframes mit stummem Audio oder aus einem vom Benutzer gewählten externen Encoder, mit Dynamic Label und Slideshow, in eine Datei oder als EDI über TCP. Die ersten Stufen eines eigenen AAC-Encoders sind vorhanden und können noch kein Audio codieren.
+- Ein eigener AAC-LC-Encoder codiert Audio für DAB+ (`source = aac` im Dienst, mit 48 kHz). HE-AAC und parametrisches Stereo fehlen noch, gedacht ist er daher für etwa 96 kbit/s und mehr in Stereo; geprüft wurde er mit Software-Decodern, nicht nach Gehör oder mit einem Empfänger. AAC kann eine Patentlizenz erfordern (`docs/CODEC_STAGES.md`).
+- Ein Dienst betreibt beide Wege: DAB+-Superframes mit stummem Audio oder aus einem vom Benutzer gewählten externen Encoder, mit Dynamic Label und Slideshow, in eine Datei oder als EDI über TCP.
 - `synwave-dabframes` packt eine Datei mit Access Units, als undurchsichtige Bytes behandelt, in DAB+-Superframes für SYNWAVE-MUX und prüft sie; außerdem gibt es eine Rahmenschicht für klassisches DAB-Audio (MPEG Layer II). Keines codiert Audio. Es kann außerdem das dynamische Label und die MOT-Diashow in diese Superframes einsetzen (nicht mit einem Empfänger erprobt).
 
 Alle Einstellungen kommen aus Konfigurationstexten, siehe `docs/examples/`. Alles läuft auf einem Host mit synthetischen Daten; auf SYNWAVE-Hardware ist noch nichts gelaufen.

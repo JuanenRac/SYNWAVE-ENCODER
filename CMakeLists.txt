@@ -16,6 +16,12 @@ endif()
 
 enable_testing()
 
+# The AAC LC encoder of SYNWAVE's own. AAC may be covered by patents (docs/CODEC_STAGES.md): switch it off to build without it.
+option(SYNWAVE_AAC_ENCODER "Build the AAC encoder into the service" ON)
+if(NOT SYNWAVE_AAC_ENCODER)
+  add_compile_definitions(SYNWAVE_NO_AAC_ENCODER)
+endif()
+
 function(synwave_test name)
   add_executable(${name} tests/${name}.cpp)
   target_include_directories(${name} PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}/include" "${CMAKE_CURRENT_SOURCE_DIR}/tests")
@@ -55,6 +61,13 @@ synwave_test(test_dabplus_superframe)
 synwave_test(test_dab_pad)
 target_compile_definitions(test_dab_pad PRIVATE SYNWAVE_ENCODER_EXAMPLE_PAD="${CMAKE_CURRENT_SOURCE_DIR}/docs/examples/pad.conf")
 synwave_test(test_aac_stages)
+synwave_test(test_aac_encoder)
+add_executable(synwave-aacenc tools/synwave_aacenc.cpp)
+target_include_directories(synwave-aacenc PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}/include")
+if(NOT MSVC)
+  target_compile_options(synwave-aacenc PRIVATE -O2)
+  target_compile_options(test_aac_encoder PRIVATE -O2)
+endif()
 synwave_test(test_external_encoder)
 target_compile_definitions(test_external_encoder PRIVATE
   SYNWAVE_ENCODER_EXAMPLE_EXTERNAL="${CMAKE_CURRENT_SOURCE_DIR}/docs/examples/external_encoder.conf" SYNWAVE_CMAKE_COMMAND="${CMAKE_COMMAND}")
