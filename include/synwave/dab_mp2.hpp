@@ -62,7 +62,7 @@ inline std::string validate(const Header& h) {
 }
 
 // Bytes of one audio frame: 24 ms at 48 kHz, 48 ms at 24 kHz. A logical frame of the sub-channel is 3 bytes per kbit/s.
-inline std::size_t frame_bytes(const Header& h) { return (h.sample_rate_hz == 24000 ? 6U : 3U) * h.bitrate_kbps; }
+inline std::size_t frame_bytes(const Header& h) { return static_cast<std::size_t>(h.sample_rate_hz == 24000 ? 6U : 3U) * h.bitrate_kbps; }
 
 // Reads the four header bytes as DAB allows them: sync word, Layer II, CRC present, no padding, no emphasis.
 inline std::string parse_header(const std::uint8_t* data, std::size_t size, Header& out) {
