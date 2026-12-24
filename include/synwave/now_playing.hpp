@@ -19,6 +19,11 @@ namespace synwave::encoder::pad {
 
 namespace detail {
 
+// The characters of Windows 1252 in the codes 0x80 to 0x9F; the five that are not used become a blank.
+inline constexpr std::uint16_t kWindows1252[32] = {
+    0x20AC, 0x20,   0x201A, 0x0192, 0x201E, 0x2026, 0x2020, 0x2021, 0x02C6, 0x2030, 0x0160, 0x2039, 0x0152, 0x20,   0x017D, 0x20,
+    0x20,   0x2018, 0x2019, 0x201C, 0x201D, 0x2022, 0x2013, 0x2014, 0x02DC, 0x2122, 0x0161, 0x203A, 0x0153, 0x20,   0x017E, 0x0178};
+
 inline void append_utf8(std::string& out, std::uint32_t c) {
     if (c < 0x80) {
         out.push_back(static_cast<char>(c));
@@ -49,8 +54,9 @@ inline bool valid_utf8(std::string_view text) {
 
 }  // namespace detail
 
-// One line of at most 128 bytes of UTF-8: text that is not UTF-8 is read as ISO Latin 1, control codes and runs of blanks
-// become one blank, a byte order mark goes, and the cut falls between characters. It may be empty.
+// One line of at most 128 bytes of UTF-8: text that is not UTF-8 is read as Windows 1252 (ISO Latin 1 with the quotes and
+// dashes that players send in the codes 0x80 to 0x9F), control codes and runs of blanks become one blank, a byte order mark
+// goes, and the cut falls between characters. It may be empty.
 inline std::string clean_title(std::string_view raw) {
     if (raw.size() >= 3 && raw.substr(0, 3) == "\xEF\xBB\xBF") {
         raw.remove_prefix(3);
@@ -64,6 +70,9 @@ inline std::string clean_title(std::string_view raw) {
             detail::next_code_point(raw, at, c);
         } else {
             c = static_cast<std::uint8_t>(raw[at++]);
+            if (c >= 0x80 && c <= 0x9F) {
+                c = detail::kWindows1252[c - 0x80];
+            }
         }
         if (c <= 0x20 || (c >= 0x7F && c <= 0x9F)) {
             blank = !out.empty();

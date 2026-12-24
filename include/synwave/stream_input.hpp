@@ -6,6 +6,7 @@
 #pragma once
 
 #include <algorithm>
+#include <atomic>
 #include <cmath>
 #include <cstddef>
 #include <cstdint>
@@ -16,6 +17,8 @@
 #include <memory>
 #include <string>
 #include <string_view>
+#include <system_error>
+#include <thread>
 #include <utility>
 #include <vector>
 
@@ -181,7 +184,12 @@ private:
         if (from == std::string::npos) {
             return;
         }
-        std::size_t to = meta_.find("';", from + key.size());
+        // A title may hold "';" itself: it ends where the next field starts, or at the last one of the block.
+        std::size_t to = meta_.find("';Stream", from + key.size());
+        if (to == std::string::npos) {
+            to = meta_.rfind("';");
+            to = to != std::string::npos && to >= from + key.size() ? to : std::string::npos;
+        }
         if (to == std::string::npos) {
             to = meta_.find('\0', from + key.size());
         }
@@ -196,8 +204,19 @@ private:
     std::string title_;
 };
 
-// The HTTP side of an Icecast style stream, without TLS and without redirections. It never blocks (the name is resolved once,
-// in open()), tries again after a pause that doubles up to thirty seconds and drops a connection that is silent for ten.
+// Whether an IPv4 address (host byte order) is one of the internet: not this computer, a private, shared, link local,
+// benchmarking, multicast or reserved one.
+inline bool internet_ipv4(std::uint32_t a) {
+    const auto in = [a](std::uint32_t network, unsigned bits) { return (a >> (32U - bits)) == (network >> (32U - bits)); };
+    return !(in(0x00000000U, 8) || in(0x0A000000U, 8) || in(0x64400000U, 10) || in(0x7F000000U, 8) || in(0xA9FE0000U, 16) ||
+             in(0xAC100000U, 12) || in(0xC0000000U, 24) || in(0xC0A80000U, 16) || in(0xC6120000U, 15) || (a >> 28) >= 0xEU);
+}
+
+// The HTTP side of an Icecast style stream, without TLS. It never blocks (the name of the configured address is resolved
+// once, in open(); the name of a redirection is resolved on a thread of its own), tries again after a pause that doubles up
+// to thirty seconds and drops a connection that is silent for ten. A redirection is not trusted: it is followed, at most
+// five times in a row, to an address of the internet or to the very host that was configured, and never to another machine
+// of this computer or of its network.
 class HttpStream {
 public:
     static constexpr std::size_t kHeaderMax = 16384;
@@ -221,15 +240,16 @@ public:
         std::memcpy(&address_, found->ai_addr, sizeof address_);
         freeaddrinfo(found);
         address_.sin_port = htons(static_cast<std::uint16_t>(spec.endpoint.port));
-        request_ = "GET " + spec.target + " HTTP/1.0\r\nHost: " + spec.host + ":" + std::to_string(spec.endpoint.port) +
-                   "\r\nUser-Agent: SYNWAVE-ENCODER\r\nIcy-MetaData: 1\r\nConnection: close\r\n\r\n";
+        configured_ = spec;
+        configured_address_ = address_;
+        ask(spec);
         return true;
     }
 
     // Appends the audio bytes that have arrived, while `audio` holds less than `limit`.
     void poll(std::int64_t now_ms, Bytes& audio, std::size_t limit) {
         if (handle_ == contribution::kNone) {
-            if (now_ms < retry_ms_) {
+            if (now_ms < retry_ms_ || !looked_up(now_ms)) {
                 return;
             }
             connect_now(now_ms);
@@ -267,7 +287,13 @@ public:
             }
             heard_ms_ = now_ms;
             if (!take(buffer, static_cast<std::size_t>(got), audio)) {
-                drop(now_ms);
+                if (redirect_ != Redirect::None) {
+                    contribution::detail::shut(handle_);
+                    retry_ms_ = now_ms;  // the next address at once
+                    redirect_ = Redirect::None;
+                } else {
+                    drop(now_ms);
+                }
                 return;
             }
         }
@@ -279,6 +305,81 @@ public:
     std::size_t failures() const { return failures_; }
 
 private:
+    enum class Redirect { None, Follow };
+
+    // The answer of the thread that resolves the name of a redirection.
+    struct Lookup {
+        std::atomic<bool> done{false};
+        bool found = false;
+        sockaddr_in address{};
+    };
+
+    void ask(const Spec& spec) {
+        request_ = "GET " + spec.target + " HTTP/1.0\r\nHost: " + spec.host + ":" + std::to_string(spec.endpoint.port) +
+                   "\r\nUser-Agent: SYNWAVE-ENCODER\r\nIcy-MetaData: 1\r\nConnection: close\r\n\r\n";
+    }
+
+    // Starts to follow the Location of a redirection. False when it is not one that is followed.
+    bool follow(std::string_view location) {
+        Spec next;
+        if (location.substr(0, 1) == "/" && location.substr(0, 2) != "//") {
+            if (!text::printable(location) || location.find_first_of(" \r\n\t") != std::string_view::npos) {
+                return false;
+            }
+            next = current_.kind == Kind::Http ? current_ : configured_;
+            next.target = std::string(location);
+        } else if (!parse_spec(location, next) || next.kind != Kind::Http) {
+            return false;  // https, a file or anything else
+        }
+        if (++hops_ > 5) {
+            return false;
+        }
+        current_ = next;
+        ask(next);
+        auto lookup = std::make_shared<Lookup>();
+        const std::string host = next.host;
+        const auto port = static_cast<std::uint16_t>(next.endpoint.port);
+        try {
+            std::thread([lookup, host, port] {
+                addrinfo hints{};
+                hints.ai_family = AF_INET;
+                hints.ai_socktype = SOCK_STREAM;
+                addrinfo* found = nullptr;
+                if (getaddrinfo(host.c_str(), nullptr, &hints, &found) == 0 && found != nullptr) {
+                    std::memcpy(&lookup->address, found->ai_addr, sizeof lookup->address);
+                    lookup->address.sin_port = htons(port);
+                    lookup->found = true;
+                    freeaddrinfo(found);
+                }
+                lookup->done = true;
+            }).detach();
+        } catch (const std::system_error&) {
+            return false;
+        }
+        lookup_ = std::move(lookup);
+        return true;
+    }
+
+    // True when there is an address to connect to; a redirection that is refused goes back to the configured one.
+    bool looked_up(std::int64_t now_ms) {
+        if (!lookup_) {
+            return true;
+        }
+        if (!lookup_->done) {
+            return false;
+        }
+        const sockaddr_in found = lookup_->address;
+        const bool usable = lookup_->found && (found.sin_addr.s_addr == configured_address_.sin_addr.s_addr ||
+                                               internet_ipv4(ntohl(found.sin_addr.s_addr)));
+        lookup_.reset();
+        if (!usable) {
+            drop(now_ms);
+            return false;
+        }
+        address_ = found;
+        return true;
+    }
+
     void connect_now(std::int64_t now_ms) {
         retry_ms_ = now_ms + pause_ms_;
         pause_ms_ = std::min<std::int64_t>(pause_ms_ * 2, 30000);
@@ -315,13 +416,27 @@ private:
         const std::size_t first = header_.find("\r\n");
         const std::string status = header_.substr(0, first);
         const std::size_t space = status.find(' ');
-        if (space == std::string::npos || status.compare(space + 1, 3, "200") != 0) {
+        if (space == std::string::npos) {
             return false;
         }
         unsigned long interval = 0;
         std::string lower = header_.substr(0, end + 2);
         for (char& c : lower) {
             c = c >= 'A' && c <= 'Z' ? static_cast<char>(c - 'A' + 'a') : c;
+        }
+        const std::string code = status.substr(space + 1, 3);
+        if (code == "301" || code == "302" || code == "303" || code == "307" || code == "308") {
+            const std::size_t where = lower.find("\r\nlocation:");
+            if (where != std::string::npos) {
+                const std::size_t from = where + 11;
+                const std::string_view location =
+                    text::trim(std::string_view(header_).substr(from, lower.find("\r\n", from) - from));
+                redirect_ = follow(location) ? Redirect::Follow : Redirect::None;
+            }
+            return false;
+        }
+        if (code != "200") {
+            return false;
         }
         const std::size_t at = lower.find("\r\nicy-metaint:");
         if (at != std::string::npos) {
@@ -334,6 +449,7 @@ private:
         icy_.reset(interval);
         in_body_ = true;
         pause_ms_ = 500;
+        hops_ = 0;
         const std::string body = header_.substr(end + 4);
         header_.clear();
         icy_.push(reinterpret_cast<const std::uint8_t*>(body.data()), body.size(), audio);
@@ -345,10 +461,23 @@ private:
         in_body_ = false;
         retry_ms_ = std::max(retry_ms_, now_ms + 500);
         ++failures_;
+        // The next try starts again from what was configured.
+        if (hops_ != 0) {
+            hops_ = 0;
+            current_ = Spec{};
+            address_ = configured_address_;
+            ask(configured_);
+        }
     }
 
     contribution::Handle handle_ = contribution::kNone;
     sockaddr_in address_{};
+    sockaddr_in configured_address_{};
+    Spec configured_;
+    Spec current_;  // the address a redirection led to
+    std::shared_ptr<Lookup> lookup_;
+    Redirect redirect_ = Redirect::None;
+    unsigned hops_ = 0;
     std::string request_;
     std::string header_;
     std::size_t sent_ = 0;

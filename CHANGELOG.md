@@ -4,6 +4,14 @@ All notable changes to this project are documented here.
 
 ## [Unreleased]
 
+### Added
+
+- `http:` inputs follow redirections, at most five, to an address of the internet or to the configured host; one that points to another machine of the computer or of its network is refused.
+
+### Fixed
+
+- Titles of a stream that are not UTF-8 are read as Windows 1252, so typographic quotes and dashes no longer become blanks; a title with `';` inside is no longer cut.
+
 ## [0.0.5] - Live inputs, programme data and level meters
 
 - VU meters of each path: peak, RMS, held peak and clipping flag of left and right, in the status file, in a `levels_file` of their own written every 100 ms and as bars on the terminal (`--meter`).

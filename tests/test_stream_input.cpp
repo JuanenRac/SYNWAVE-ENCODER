@@ -189,6 +189,18 @@ int test_titles() {
     CHECK(pad::clean_title("\xEF\xBB\xBF  A\t\r\n  B  ") == "A B");
     CHECK(pad::clean_title("Caf\xE9") == "Caf\xC3\xA9");  // ISO Latin 1
     CHECK(pad::clean_title(" \x01 ").empty());
+    // Windows 1252: quotes and a dash in codes that ISO Latin 1 leaves to control characters.
+    CHECK(pad::clean_title("\x93Uno\x94 \x96 Dos\x81") == "\xE2\x80\x9CUno\xE2\x80\x9D \xE2\x80\x93 Dos");
+    {
+        input::IcyParser inside;
+        inside.reset(1);
+        std::string text = "StreamTitle='Guns N';' Roses';StreamUrl='';";
+        text.resize((text.size() + 15) / 16 * 16, '\0');
+        const std::string block = "a" + std::string(1, static_cast<char>(text.size() / 16)) + text;
+        Bytes heard;
+        inside.push(reinterpret_cast<const std::uint8_t*>(block.data()), block.size(), heard);
+        CHECK(inside.title() == "Guns N';' Roses");
+    }
     const std::string cut = pad::clean_title(std::string(127, 'a') + "\xC3\xA9");
     CHECK(cut == std::string(127, 'a'));
 
@@ -304,6 +316,35 @@ int test_http(const std::filesystem::path& dir) {
     return 0;
 }
 
+// A redirection to another path of the configured host is followed; one to another machine of this computer is not.
+int test_redirect() {
+    CHECK(!input::internet_ipv4(0x7F000001U) && !input::internet_ipv4(0xC0A80101U) && !input::internet_ipv4(0xA9FEA9FEU));
+    CHECK(!input::internet_ipv4(0x0A000001U) && !input::internet_ipv4(0xAC1F0001U) && !input::internet_ipv4(0xE0000001U));
+    CHECK(input::internet_ipv4(0x5DB8D822U) && input::internet_ipv4(0xAC200001U));
+    for (const bool allowed : {true, false}) {
+        StreamServer first;
+        StreamServer second;
+        CHECK(first.open() && second.open());
+        const std::string host = allowed ? "127.0.0.1" : "127.0.0.2";
+        first.reply = "HTTP/1.0 302 Found\r\nLocation: http://" + host + ":" + std::to_string(second.port) + "/there\r\n\r\n";
+        second.reply = "HTTP/1.0 200 OK\r\n\r\naudio";
+        input::Spec spec;
+        CHECK(input::parse_spec("http://127.0.0.1:" + std::to_string(first.port) + "/here", spec));
+        input::HttpStream stream;
+        CHECK(stream.open(spec));
+        Bytes audio;
+        for (int i = 0; i < 100 && audio.size() < 5; ++i) {
+            stream.poll(i * 10, audio, 100);
+            first.poll();
+            second.poll();
+            std::this_thread::sleep_for(std::chrono::milliseconds(5));
+        }
+        CHECK((std::string(audio.begin(), audio.end()) == "audio") == allowed);
+        CHECK((second.request.find("GET /there ") == 0) == allowed);
+    }
+    return 0;
+}
+
 // The external encoder gets the audio on its standard input. The stand-in writes super frames made before and keeps what it
 // is given.
 int test_external_feed(const std::filesystem::path& dir) {
@@ -359,6 +400,7 @@ int main() {
     result = result != 0 ? result : test_label_file(dir);
 #ifndef _WIN32
     result = result != 0 ? result : test_http(dir);
+    result = result != 0 ? result : test_redirect();
     result = result != 0 ? result : test_external_feed(dir);
 #endif
     std::filesystem::remove_all(dir);
