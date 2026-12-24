@@ -1,8 +1,37 @@
 # DAB+ audio coding: what exists and what does not
 
-DAB+ audio is HE-AAC v2 with a transform of 960 samples, carried in audio super frames (ETSI TS 102 563). SYNWAVE-ENCODER
-**cannot code audio yet**. It has two things on the way there: an input for an external encoder and
-the first stages of an encoder of its own.
+DAB+ audio is AAC, usually as HE-AAC v2, with a transform of 960 samples, carried in audio super frames (ETSI TS 102 563).
+SYNWAVE-ENCODER has two ways to get coded audio: **an AAC LC encoder of its own** and an input for an external encoder.
+
+## The encoder of its own
+
+`include/synwave/aac_encoder.hpp` codes AAC LC: 48 or 32 kHz, mono or stereo, super frames of 8 to 192 kbit/s. It has long,
+start, short and stop windows, mid/side stereo per band, a simple masking model and one loop for the six (or four) access
+units of a super frame, so the bytes go where the audio needs them. PAD data goes in front of each access unit.
+
+**It has no spectral band replication (HE-AAC) and no parametric stereo (HE-AAC v2) yet.** Without them it needs higher bit
+rates than a usual DAB+ service: use about 96 kbit/s or more for stereo. It accepts lower rates and narrows the audio
+bandwidth, and it sounds worse there than an HE-AAC encoder does.
+
+In the service: `source = aac`, `bitrate_kbps` and `dab_input` (any input of the service, or `fm`). The service takes 48 kHz.
+To build without the encoder: `cmake -DSYNWAVE_AAC_ENCODER=OFF`. Offline, from raw 16 bit PCM:
+
+```sh
+build/synwave-aacenc --bitrate 128 --channels 2 --in audio.raw --out programme.dabp
+```
+
+### How it is checked
+
+- `tools/derive_aac_tables.py` establishes the Huffman code books of ISO/IEC 14496-3 by observing libfaad2 as a black box
+  (no code of any decoder or encoder was read), checks that each is a complete prefix code and, in CI, that
+  `include/synwave/aac_tables.hpp` still matches.
+- `tools/codec_quality.py` codes generated signals (tones, a sweep, pink noise, clicks, a voice-like tone), decodes them with
+  FFmpeg and measures signal to noise ratio, segmental SNR and a weighted noise-to-mask figure. The table is in the summary
+  of each run of the "AAC encoder" workflow. These are objective figures, **not a listening test**.
+- The same workflow runs ten encoders at once on an ARM64 runner. That runner is not a Compute Module 5.
+
+**Not checked:** no listening test, no comparison by ear with another encoder, no DAB+ receiver, no run on a Compute Module 5.
+The masking model and the block switching thresholds are a first choice, not tuned by listening.
 
 ## An external encoder
 
@@ -25,8 +54,8 @@ programs that code no audio.
 ## The codec interface
 
 `include/synwave/codec.hpp` has an interface for a codec inside the program (`Codec`, `CodecCatalog`: PCM frames in,
-access units out) with a test codec that is not audio. No real codec implements it, the service does not use it yet and
-there is no loader of plug-ins.
+access units out). `synwave::encoder::aac::AacLcCodec` (`synwave-aac-lc`) implements it, next to a test codec that is not
+audio. The service uses the encoder directly, and there is no loader of plug-ins.
 
 ## What is here, and how it is checked
 
@@ -40,14 +69,15 @@ there is no loader of plug-ins.
 | External DAB+ encoder input | `external_encoder.hpp` | A stand-in process | No real encoder |
 | Access units of silence | `aac_stages.hpp` | Known answers, a syntax reader of the test | No AAC decoder |
 | Filter bank: MDCT of 960 and 120, sine and Kaiser-Bessel derived windows, four window sequences, block switching | `aac_filterbank.hpp` | Against the definition and perfect reconstruction | No decoder; block switching thresholds not tuned by listening |
-| Quantiser with a scale factor | `aac_stages.hpp` | Error of dequantised values | No rate loop |
+| Quantiser with a scale factor | `aac_stages.hpp` | Error of dequantised values | |
+| AAC LC encoder | `aac_encoder.hpp`, `aac_tables.hpp` | Host tests; decoded and measured with FFmpeg; code books against libfaad2 | No listening, no receiver |
 
 The test vectors are in the host tests (`tests/test_dabplus_superframe.cpp`, `tests/test_dab_pad.cpp`, `tests/test_mot.cpp`,
 `tests/test_aac_stages.cpp`).
 
 ## Files of one sub-channel
 
-`synwave-dabframes` makes and checks the files that SYNWAVE-MUX reads with `input.N = file:...`. It codes no audio: access
+`synwave-dabframes` makes and checks the files that SYNWAVE-MUX reads with `input.N = file:...`. It does not code audio itself (`synwave-aacenc` does): access
 units are opaque bytes (a length of two bytes, high byte first, before each one).
 
 ```sh
@@ -90,52 +120,31 @@ are those of ISO/IEC 11172-3 and 13818-3. The frames of an external Layer II enc
 given to the multiplexer as they are. Their CRCs are not checked, PAD is not inserted into them, and at 24 kHz nothing
 aligns the two halves of a frame with the frame counter of the multiplex.
 
-## An encoder of our own: what is missing
-
-`include/synwave/aac_stages.hpp` and `include/synwave/aac_filterbank.hpp` are written from the standards, without code of
-other encoders. **No sound can be coded yet.**
-
-AAC LC, in the order it has to be written ("tables" means numbers printed in ISO/IEC 14496-3, subpart 4):
-
-| # | Missing | Needs tables |
-|---|---|---|
-| 1 | Scale factor band offsets for 960 and 120 samples at the DAB+ core rates (48, 32, 24 and 16 kHz) | Yes |
-| 2 | Huffman code books 1 to 11 for the spectrum, with the escape of book 11 | Yes |
-| 3 | Huffman code book of the scale factor differences | Yes |
-| 4 | Section data: choice of the code book of each band and its run lengths | No |
-| 5 | `ics_info`, window groups and the interleaving of short blocks | No |
-| 6 | Psychoacoustic model: masking thresholds, spreading, threshold in quiet, pre-echo control | No (own design) |
-| 7 | Rate and distortion loop: scale factors and global gain that fit the bytes of each access unit, bit reservoir | No |
-| 8 | Mid/side stereo decision and its mask | No |
-| 9 | `individual_channel_stream`, `channel_pair_element`, PAD and fill elements together in an access unit of exact size | No |
-| 10 | Temporal noise shaping (optional for a first version) | Yes (coefficient quantisation is by formula; band limits are tables) |
-| 11 | Input: framing of 960 samples, resampling to the core rate, low-pass | No |
-| 12 | Connection to the service (`source`) and to the codec interface | No |
+## What is still missing
 
 HE-AAC (spectral band replication), needed for the usual DAB+ bit rates:
 
 | # | Missing | Needs tables |
 |---|---|---|
-| 13 | Complex QMF analysis bank of 64 bands and the 2:1 down-sampler for the core | Yes (window) |
-| 14 | Time and frequency grid, envelope and noise floor estimation, tonality, inverse filtering modes | No (own design) |
-| 15 | SBR frequency band tables (computed from the header), delta coding of envelopes and noise | No |
-| 16 | SBR Huffman code books | Yes |
-| 17 | `sbr_header`, `sbr_data` in the extension payload of the fill element, explicit signalling in the DAB+ header | No |
+| 1 | Complex QMF analysis bank of 64 bands and the 2:1 down-sampler for the core | Yes (window) |
+| 2 | Time and frequency grid, envelope and noise floor estimation, tonality, inverse filtering modes | No (own design) |
+| 3 | SBR frequency band tables, delta coding of envelopes and noise | No |
+| 4 | SBR Huffman code books | Yes |
+| 5 | `sbr_header`, `sbr_data` in the extension payload of the fill element | No |
 
 HE-AAC v2 (parametric stereo):
 
 | # | Missing | Needs tables |
 |---|---|---|
-| 18 | Hybrid filter bank, inter-channel intensity and coherence, mono down-mix | Yes (filters) |
-| 19 | PS parameter coding and its extension in the SBR data | Yes (Huffman) |
+| 6 | Hybrid filter bank, inter-channel intensity and coherence, mono down-mix | Yes (filters) |
+| 7 | PS parameter coding and its extension in the SBR data | Yes (Huffman) |
 
-The tables are not in this repository. They have to be taken from the text of the standard and checked (each Huffman book is a
-complete prefix code, which catches most copying mistakes), never from the code of another encoder or decoder. A first AAC LC
-version also needs a decoder to check it against: this project uses its own, written from the same text.
+Also open for AAC LC: temporal noise shaping, resampling of other input rates, and tuning by listening.
 
 ## Patents
 
-HE-AAC and HE-AAC v2 (AAC, SBR and PS) may be covered by patents, and a licence may be needed to make, sell or use an
-encoder or decoder, whatever the copyright licence of its source code. SYNWAVE grants no patent licence. Check the situation
-where you are, with the holders of the patents or their licensing programmes, before you distribute or put into service an
-encoder of this format, this one included.
+AAC, HE-AAC and HE-AAC v2 may be covered by patents, and a licence may be needed to make, sell, distribute or use an encoder
+or decoder, whatever the copyright licence of its source code. This project's GPL covers its code only: SYNWAVE grants no
+patent licence. Before you distribute a build with the encoder, or a product that contains it, or put it into service, check
+the situation where you are with the holders of the patents or their licensing programmes. A build without it:
+`-DSYNWAVE_AAC_ENCODER=OFF`. This note is not legal advice.

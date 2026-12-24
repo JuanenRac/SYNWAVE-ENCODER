@@ -108,6 +108,44 @@ int test_network_and_fm(const std::filesystem::path& dir) {
     return 0;
 }
 
+int test_aac(const std::filesystem::path& dir) {
+    std::string pcm;
+    for (int i = 0; i < 48000; ++i) {
+        const auto v = static_cast<std::int16_t>(i % 48 < 24 ? 6000 : -6000);
+        for (int channel = 0; channel < 2; ++channel) {
+            pcm.push_back(static_cast<char>(v & 0xFF));
+            pcm.push_back(static_cast<char>((v >> 8) & 0xFF));
+        }
+    }
+    save(dir / "tone.raw", pcm);
+    service::Config c;
+    CHECK(!service::parse_config("source = aac\n", c).empty());  // no audio
+    CHECK(service::parse_config("source = aac\nbitrate_kbps = 128\ndab_input = file:tone.raw\nsuperframe_file = aac.dabp\n", c).empty());
+    service::Service s;
+    CHECK(s.open(c, dir.string()).empty());
+    for (int i = 0; i < 100; ++i) {
+        s.tick(i * 24);
+    }
+    CHECK(s.status().find("\"source\":\"aac\",\"frames_sent\":100,\"underruns\":0") != std::string::npos);
+    const std::string out = load(dir / "aac.dabp");
+    CHECK(out.size() == 100U * 384U);
+    std::size_t different = 0;
+    for (std::size_t at = 0; at < out.size(); at += 1920) {
+        dabplus::SuperFrame frame;
+        CHECK(dabplus::read_super_frame(Bytes(out.begin() + static_cast<std::ptrdiff_t>(at),
+                                              out.begin() + static_cast<std::ptrdiff_t>(at + 1920)),
+                                        128, frame)
+                  .empty());
+        CHECK(!frame.params.sbr && frame.aus.size() == 6);
+        different += at > 0 && out.compare(at, 1920, out, 0, 1920) != 0 ? 1U : 0U;
+    }
+    CHECK(different >= 15);  // the audio is in there, not the silent super frame of the start
+    CHECK(service::parse_config("source = aac\nbitrate_kbps = 8\ndab_input = file:tone.raw\n", c).empty());
+    service::Service low;
+    CHECK(!low.open(c, dir.string()).empty());
+    return 0;
+}
+
 }  // namespace
 
 int main() {
@@ -117,6 +155,7 @@ int main() {
     int result = test_settings();
     result = result != 0 ? result : test_dab(dir);
     result = result != 0 ? result : test_network_and_fm(dir);
+    result = result != 0 ? result : test_aac(dir);
     std::filesystem::remove_all(dir);
     return result;
 }

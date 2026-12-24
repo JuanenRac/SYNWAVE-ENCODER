@@ -49,7 +49,7 @@ Not done: more than one data sub-field per field, the conversion of other charac
 
 ## External encoder and own encoder
 
-An external encoder that runs as a program of its own, and the first stages of an encoder of our own (which cannot code audio yet), are described in `docs/CODEC_STAGES.md`.
+An external encoder that runs as a program of its own, and an AAC LC encoder of our own (no HE-AAC yet), are described in `docs/CODEC_STAGES.md`.
 
 ## Service
 
@@ -59,10 +59,10 @@ An external encoder that runs as a program of its own, and the first stages of a
 
 - Audio input: interleaved PCM (16-bit, 24-bit, 32-bit float; mono or stereo) converted to floats, with the allowed sample rates taken from a configuration text.
 - FM path: pre-emphasis of 50 us (default) or 75 us, or none, working at 96 kHz or more; audio at another rate has to be resampled first.
-- DAB+: a data model of ensemble, services, components and dynamic label text, with validation and a text reader, the packing of already coded access units into audio super frames, and the dynamic label with DL Plus tags as programme associated data. No DAB+ audio coding.
+- DAB+: a data model of ensemble, services, components and dynamic label text, with validation and a text reader, the packing of already coded access units into audio super frames, and the dynamic label with DL Plus tags as programme associated data. Audio coding in AAC LC (no HE-AAC or parametric stereo).
 - A multiband FM audio processor (48 kHz in, 192 kHz out), as a library tried on synthetic signals.
-- A codec registry in C++ that reports that no codec is available yet, and the pluggable codec interface described above. There is no real audio codec.
-- A service runs both paths: DAB+ super frames with silent audio or from an external encoder chosen by the user, with dynamic label and slideshow, to a file or as EDI over TCP. The first stages of an AAC encoder of its own exist and cannot code audio yet.
+- An AAC LC encoder of its own, usable through the service and the pluggable codec interface; see `docs/CODEC_STAGES.md` for its limits and the patent note.
+- A service runs both paths: DAB+ super frames with silent audio, with its own AAC LC encoder or from an external encoder chosen by the user, with dynamic label and slideshow, to a file or as EDI over TCP.
 - `synwave-dabframes` packs a file of access units, taken as opaque bytes, into DAB+ super frames for SYNWAVE-MUX and checks them; there is also a frame layer for classic DAB audio (MPEG Layer II). Neither codes audio. It can also put the dynamic label and the MOT slideshow into those super frames (not tried with a receiver).
 
 All settings come from configuration texts, see `docs/examples/`. Everything runs on a host with synthetic data; nothing has run on SYNWAVE hardware.

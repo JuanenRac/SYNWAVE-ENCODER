@@ -63,22 +63,8 @@ inline void silent_channel(BitWriter& w) {
     w.put(0, 3);  // pulse, tns and gain control data present
 }
 
-}  // namespace detail
-
-// An access unit (raw_data_block) of exactly `size` bytes that decodes to silence: the channel element, fill elements up to
-// the size and the end. Empty when `size` is too small (4 bytes for one channel, 7 for two) or above 2048.
-inline std::vector<std::uint8_t> silent_access_unit(bool stereo, std::size_t size) {
-    BitWriter w;
-    w.put(stereo ? kIdCpe : kIdSce, 3);
-    w.put(0, 4);  // element_instance_tag
-    if (stereo) {
-        w.put(0, 1);  // common_window
-        detail::silent_channel(w);
-    }
-    detail::silent_channel(w);
-    if (size > 2048 || size * 8 < w.bits() + 3) {
-        return {};
-    }
+// Fill elements until fewer than 7 bits are left between them, the end element (3 bits) and `size` bytes.
+inline void fill_elements(BitWriter& w, std::size_t size) {
     while (size * 8 >= w.bits() + 3 + 7) {
         const std::size_t room = size * 8 - w.bits() - 3;
         if (room >= 15 + 8 * 14) {  // count 15 and one more byte of count: 14 to 269 bytes of payload
@@ -104,6 +90,25 @@ inline std::vector<std::uint8_t> silent_access_unit(bool stereo, std::size_t siz
             }
         }
     }
+}
+
+}  // namespace detail
+
+// An access unit (raw_data_block) of exactly `size` bytes that decodes to silence: the channel element, fill elements up to
+// the size and the end. Empty when `size` is too small (4 bytes for one channel, 7 for two) or above 2048.
+inline std::vector<std::uint8_t> silent_access_unit(bool stereo, std::size_t size) {
+    BitWriter w;
+    w.put(stereo ? kIdCpe : kIdSce, 3);
+    w.put(0, 4);  // element_instance_tag
+    if (stereo) {
+        w.put(0, 1);  // common_window
+        detail::silent_channel(w);
+    }
+    detail::silent_channel(w);
+    if (size > 2048 || size * 8 < w.bits() + 3) {
+        return {};
+    }
+    detail::fill_elements(w, size);
     w.put(kIdEnd, 3);
     std::vector<std::uint8_t> out = w.bytes();  // the last byte is already padded with zeros
     return out;
