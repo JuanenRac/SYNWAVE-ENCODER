@@ -76,3 +76,29 @@ jobs:
           sys.exit(0 if min(factors) >= 2.0 else 1)
           PY
           nproc && lscpu | head -20
+
+  receiver:
+    name: DAB+ chain decoded by an independent receiver
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    steps:
+      - name: Check out repository
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Check out the multiplexer
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          repository: JuanenRac/SYNWAVE-MUX
+          path: mux
+          persist-credentials: false
+      - name: Install the test receiver
+        run: sudo apt-get update && sudo apt-get install -y dablin python3-numpy
+      - name: Build
+        run: |
+          cmake -S . -B build -DCMAKE_BUILD_TYPE=Release
+          cmake --build build --parallel 4 --target synwave-encoderd
+          cmake -S mux -B build-mux -DCMAKE_BUILD_TYPE=Release
+          cmake --build build-mux --parallel 4 --target synwave-muxd
+      - name: Encode, multiplex and receive
+        run: /usr/bin/python3 tools/chain_check.py build/synwave-encoderd build-mux/synwave-muxd
