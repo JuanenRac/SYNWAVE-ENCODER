@@ -45,7 +45,7 @@ GPL-3.0-or-later - see LICENSE
 | Tecnologia | C++20 |
 | Destino | Linux no módulo de computação |
 | Licença | GPL-3.0-or-later |
-| Testes | 26 (`ctest`) |
+| Testes | 30 (`ctest`) |
 
 ## 📡 O que é
 
@@ -106,7 +106,7 @@ Por fazer: mais de um subcampo de dados por campo, a conversão de outros caract
 - Um processador de áudio multibanda para FM (entrada a 48 kHz, saída a 192 kHz), como biblioteca experimentada com sinais sintéticos.
 - Um registo de codecs em C++ que informa que ainda não há nenhum, e a interface de codec encaixável descrita acima. Não existe nenhum codec de áudio real.
 - Um serviço executa os dois caminhos: supertramas DAB+ com áudio em silêncio ou de um codificador externo escolhido pelo utilizador, com etiqueta dinâmica e diapositivos, para um ficheiro ou como EDI por TCP. Existem as primeiras etapas de um codificador AAC próprio, que ainda não codifica áudio.
-- O `synwave-dabframes` empacota um ficheiro de unidades de acesso, tratadas como bytes opacos, em supertramas DAB+ para o SYNWAVE-MUX e verifica-as; há também uma camada de tramas para o áudio DAB clássico (MPEG Layer II). Nenhum codifica áudio.
+- O `synwave-dabframes` empacota um ficheiro de unidades de acesso, tratadas como bytes opacos, em supertramas DAB+ para o SYNWAVE-MUX e verifica-as; há também uma camada de tramas para o áudio DAB clássico (MPEG Layer II). Nenhum codifica áudio. Pode também colocar a etiqueta dinâmica e a apresentação MOT nessas supertramas (não experimentado com um recetor).
 
 Todas as definições vêm de textos de configuração, veja `docs/examples/`. Tudo corre num computador anfitrião com dados sintéticos; ainda nada correu em hardware SYNWAVE.
 
