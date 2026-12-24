@@ -47,7 +47,7 @@ The logical frames go to `superframe_file` (read by SYNWAVE-MUX as `input.N = fi
 | `rtp:address:port` | RTP with L16 or L24, unicast or multicast. Packets are put back in order; lost ones are counted, not made up. |
 | `sdp:NAME` | An AES67 (or other L16 / L24 at 48 kHz) stream described by an SDP file: address, port, payload type, sample size and 1 to 8 channels. `_pair = N` takes channels N and N+1. |
 | `alsa:DEVICE` | A sound card, USB or other, for example `alsa:default` or `alsa:plughw:CARD=Device`. It needs `arecord` (package `alsa-utils`) and Linux; `arecord -L` lists the devices. |
-| `http://host:port/path` | An Icecast style stream, without TLS or redirections. It needs `_decoder`, a program of yours that reads the stream and writes raw PCM. |
+| `http://host:port/path` | An Icecast style stream, without TLS. A redirection is followed (at most five) to an address of the internet or to the configured host, never to another machine of your own network or of this computer. It needs `_decoder`, a program of yours that reads the stream and writes raw PCM. |
 | `command:...` | A program of yours that writes raw PCM. |
 
 No decoder of compressed audio is included. `command:` and `_decoder` run through the shell and need Linux, so only the operator of the machine should be able to write the configuration file.
