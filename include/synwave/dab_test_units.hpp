@@ -23,8 +23,8 @@ namespace synwave::encoder::dabplus {
 // Every test access unit carries this text, so that test data is never taken for audio.
 constexpr std::string_view kTestUnitMark = "SYNWAVE TEST ACCESS UNIT, NOT AUDIO. ";
 
-// The test access units of `superframes` super frames, of the sizes that fill them exactly. Each starts with the mark and
-// differs from the others. Empty when the settings are not usable.
+// The test access units of `superframes` super frames, of the sizes that fill them exactly. Each starts with the mark (cut where
+// the unit is shorter) and ends with its number, so that it differs from its neighbours. Empty when the settings are not usable.
 inline std::vector<AccessUnit> test_units(const AudioParams& p, unsigned bitrate_kbps, std::size_t superframes) {
     std::vector<AccessUnit> out;
     const std::size_t total = au_payload_bytes(p, bitrate_kbps);
@@ -41,6 +41,7 @@ inline std::vector<AccessUnit> test_units(const AudioParams& p, unsigned bitrate
                 au.bytes.push_back(k < kTestUnitMark.size() ? static_cast<std::uint8_t>(kTestUnitMark[k])
                                                             : static_cast<std::uint8_t>(k * 13 + number * 71 + 5));
             }
+            au.bytes.back() = static_cast<std::uint8_t>(number);  // units shorter than the mark differ too
             out.push_back(std::move(au));
         }
     }
