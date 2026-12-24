@@ -126,6 +126,7 @@ O `include/synwave/stream_input.hpp` dá o áudio ao serviço: um ficheiro em ci
 
 Todas as definições vêm de textos de configuração, veja `docs/examples/`. Tudo corre num computador anfitrião com dados sintéticos; ainda nada correu em hardware SYNWAVE.
 - Entradas em direto (placas de som ALSA e USB, AES67 e RTP) com compensação da deriva do relógio, níveis e deteção de silêncio; saída EDI por TCP e UDP; verificadas em CI com outros programas pelo endereço de retorno, não com equipamento real.
+- AAC LC e HE-AAC usam por omissão um segundo modelo psicoacústico (`psy_model = improved`; `classic` mantém o primeiro). Aproxima-se mais do original do que o primeiro e fica ainda mais longe dele do que os codificadores de referência.
 
 ## 📊 Estado do projeto
 

@@ -126,6 +126,7 @@ SYNWAVE 是一个数字 FM（87-108 MHz）与 DAB（174-230 MHz）发射机/激�
 
 所有设置都来自配置文本，见 `docs/examples/`。一切都在主机上用合成数据运行；尚未在 SYNWAVE 硬件上运行过任何内容。
 - 实时输入（ALSA 与 USB 声卡、AES67、RTP）带时钟漂移补偿、电平与静音检测；通过 TCP 和 UDP 输出 EDI；已在 CI 中经回环地址用其他程序验证，未用真实设备验证。
+- AAC LC 和 HE-AAC 默认使用第二个心理声学模型（`psy_model = improved`；`classic` 保留第一个）。它比第一个更接近原声，但仍不及参考编码器。
 
 ## 📊 项目状态
 

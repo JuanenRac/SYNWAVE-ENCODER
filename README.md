@@ -126,6 +126,7 @@ Not done: more than one data sub-field per field and the signalling of the appli
 
 All settings come from configuration texts, see `docs/examples/`. Everything runs on a host with synthetic data; nothing has run on SYNWAVE hardware.
 - Live inputs (ALSA and USB sound cards, AES67 and RTP) with clock drift compensation, levels and silence detection; EDI output over TCP and UDP; checked in CI with other programs over the loopback address, not with real equipment.
+- AAC LC and HE-AAC use a second psychoacoustic model by default (`psy_model = improved`; `classic` keeps the first). It comes closer to the source than the first one and is still further from it than the reference encoders.
 
 ## 📊 Project status
 

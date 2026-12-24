@@ -126,6 +126,7 @@ Non fait : plus d'un sous-champ de données par champ et la signalisation de l'a
 
 Tous les réglages viennent de textes de configuration, voir `docs/examples/`. Tout tourne sur une machine hôte avec des données synthétiques ; rien n'a encore tourné sur du matériel SYNWAVE.
 - Entrées en direct (cartes son ALSA et USB, AES67 et RTP) avec compensation de la dérive d'horloge, niveaux et détection de silence ; sortie EDI sur TCP et UDP ; vérifiées en CI avec d'autres programmes sur l'adresse de bouclage, pas avec du matériel réel.
+- AAC LC et HE-AAC utilisent par défaut un second modèle psychoacoustique (`psy_model = improved` ; `classic` garde le premier). Il se rapproche davantage de la source que le premier et en reste plus éloigné que les encodeurs de référence.
 
 ## 📊 État du projet
 
