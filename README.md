@@ -98,6 +98,10 @@ A plug-in implements `Codec`, registers a factory in the catalog and is chosen w
 
 Not done: more than one data sub-field per field, the conversion of other characters to EBU Latin, and the signalling of the application in the FIC, which belongs to the multiplexer. It has not been tried with a receiver or an external analyser.
 
+### Audio inputs and stream titles
+
+`include/synwave/stream_input.hpp` gives the service its audio: a looped file, raw PCM over TCP, RTP with L16 or L24, an Icecast style HTTP stream or a program of the user. No decoder is included: compressed streams need a program of the user. The title of a stream or of a text file becomes the dynamic label, and an external DAB+ encoder can be fed on its standard input (Linux only). The details are in `docs/RUNNING.md`.
+
 ## 🔧 What is here today
 
 - Audio input: interleaved PCM (16-bit, 24-bit, 32-bit float; mono or stereo) converted to floats, with the allowed sample rates taken from a configuration text.

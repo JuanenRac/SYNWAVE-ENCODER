@@ -98,6 +98,10 @@ Ein Plug-in implementiert `Codec`, registriert eine Fabrik im Katalog und wird m
 
 Nicht umgesetzt: mehr als ein Datenunterfeld je Feld, die Umsetzung anderer Zeichen nach EBU Latin und die Signalisierung der Anwendung im FIC, die zum Multiplexer gehört. Nicht mit einem Empfänger oder externen Analysator erprobt.
 
+### Audioeingänge und Titel aus dem Stream
+
+`include/synwave/stream_input.hpp` liefert dem Dienst das Audio: eine Datei in Schleife, unkomprimiertes PCM über TCP, RTP mit L16 oder L24, ein HTTP-Stream nach Icecast-Art oder ein Programm des Nutzers. Ein Decoder ist nicht enthalten: komprimierte Streams brauchen ein Programm des Nutzers. Der Titel eines Streams oder einer Textdatei wird zum dynamischen Label, und ein externer DAB+-Encoder kann über seine Standardeingabe gespeist werden (nur Linux). Einzelheiten in `docs/RUNNING.md`.
+
 ## 🔧 Was heute vorhanden ist
 
 - Audioeingang: verschachteltes PCM (16 Bit, 24 Bit, 32 Bit Gleitkomma; Mono oder Stereo), in Gleitkommawerte umgewandelt; die zulässigen Abtastraten stammen aus einem Konfigurationstext.

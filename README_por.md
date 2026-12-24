@@ -98,6 +98,10 @@ O `include/synwave/dab_pad.hpp` envia um texto com o áudio: a etiqueta dinâmic
 
 Por fazer: mais de um subcampo de dados por campo, a conversão de outros caracteres para EBU Latin e a sinalização da aplicação no FIC, que cabe ao multiplexador. Não foi experimentado com um recetor nem com um analisador externo.
 
+### Entradas de áudio e títulos do fluxo
+
+`include/synwave/stream_input.hpp` dá o áudio ao serviço: um ficheiro em ciclo, PCM em bruto por TCP, RTP com L16 ou L24, um fluxo HTTP do tipo Icecast ou um programa do utilizador. Não é incluído nenhum descodificador: os fluxos comprimidos precisam de um programa do utilizador. O título de um fluxo ou de um ficheiro de texto passa a ser a etiqueta dinâmica, e um codificador DAB+ externo pode ser alimentado pela sua entrada padrão (apenas Linux). Os detalhes estão em `docs/RUNNING.md`.
+
 ## 🔧 O que existe hoje
 
 - Entrada de áudio: PCM entrelaçado (16 bits, 24 bits, vírgula flutuante de 32 bits; mono ou estéreo) convertido em valores de vírgula flutuante, com as taxas de amostragem permitidas lidas de um texto de configuração.

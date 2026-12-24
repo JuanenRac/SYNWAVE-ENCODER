@@ -98,6 +98,10 @@ Un greffon implémente `Codec`, enregistre une fabrique dans le catalogue et se 
 
 Non fait : plus d'un sous-champ de données par champ, la conversion d'autres caractères vers EBU Latin et la signalisation de l'application dans le FIC, qui revient au multiplexeur. Pas essayé avec un récepteur ni un analyseur externe.
 
+### Entrées audio et titres du flux
+
+`include/synwave/stream_input.hpp` fournit l'audio au service : un fichier en boucle, du PCM brut sur TCP, du RTP en L16 ou L24, un flux HTTP de type Icecast ou un programme de l'utilisateur. Aucun décodeur n'est inclus : les flux compressés demandent un programme de l'utilisateur. Le titre d'un flux ou d'un fichier texte devient l'étiquette dynamique, et un encodeur DAB+ externe peut être alimenté par son entrée standard (Linux uniquement). Les détails sont dans `docs/RUNNING.md`.
+
 ## 🔧 Ce qui existe aujourd'hui
 
 - Entrée audio : PCM entrelacé (16 bits, 24 bits, flottant 32 bits ; mono ou stéréo) converti en flottants, les fréquences d'échantillonnage admises venant d'un texte de configuration.

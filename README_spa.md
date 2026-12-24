@@ -98,6 +98,10 @@ Un complemento implementa `Codec`, registra una fábrica en el catálogo y se el
 
 Sin hacer: más de un subcampo de datos por campo, la conversión de otros caracteres a EBU Latin y la señalización de la aplicación en el FIC, que corresponde al multiplexor. No se ha probado con un receptor ni con un analizador externo.
 
+### Entradas de audio y títulos del flujo
+
+`include/synwave/stream_input.hpp` da el audio al servicio: un fichero en bucle, PCM sin comprimir por TCP, RTP con L16 o L24, un flujo HTTP de tipo Icecast o un programa del usuario. No se incluye ningún decodificador: los flujos comprimidos necesitan un programa del usuario. El título de un flujo o de un fichero de texto pasa a ser la etiqueta dinámica, y un codificador DAB+ externo puede recibir el audio por su entrada estándar (solo Linux). Los detalles están en `docs/RUNNING.md`.
+
 ## 🔧 Qué hay hoy
 
 - Entrada de audio: PCM entrelazado (16 bits, 24 bits, 32 bits en coma flotante; mono o estéreo) convertido a flotantes, con las frecuencias de muestreo admitidas tomadas de un texto de configuración.
