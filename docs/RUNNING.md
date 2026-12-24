@@ -1,6 +1,6 @@
 # Running the encoder service
 
-`synwave-encoderd` runs two independent paths, one frame every 24 ms. It is a simulation on a computer: nothing is transmitted, and there is no audio codec here.
+`synwave-encoderd` runs two independent paths, one frame every 24 ms. It runs on a computer: nothing is transmitted, and it has not run on SYNWAVE hardware.
 
 ```sh
 cmake -S . -B build -DCMAKE_BUILD_TYPE=Release
@@ -17,13 +17,24 @@ The settings are explained in `docs/examples/encoderd.conf`. Relative paths star
 - `source = aac`: the audio of `dab_input` (any input, or `fm` for the audio of the FM path) is coded with the AAC LC encoder of this repository (`docs/CODEC_STAGES.md`, with its limits and the patent note), with the same dynamic label and slideshow. Without SBR, stereo wants `bitrate_kbps = 96` or more; `sbr = on` (off unless set) codes HE-AAC for about 32 to 80 kbit/s, checked with software decoders only. PAD is left out of an access unit when it would take more than half of it.
 - `source = external`: an external DAB+ encoder writes the super frames (`docs/examples/external_encoder.conf`). No PAD of this service is inserted into them. A program that ends is started again after two seconds.
 
-`pad_file` is read again when it changes, so another program can update the label while the service runs. The pictures of `slides_dir` (`.jpg`, `.jpeg`, `.png`, at most 51200 bytes each) are sent in the order of their names, again and again; a file that is not a picture or is too large is counted in `slides_refused`. `state_file` keeps the next MOT transport identifier across restarts, so a receiver does not mistake a new picture for an old one. The slideshow needs variable size X-PAD, and the multiplexer has to signal it (`slideshow = on` in SYNWAVE-MUX).
+`pad_file` is read again when it changes, so another program can update the label while the service runs. The pictures of `slides_dir` are described under Label and slideshow below; a file that is not a picture or is too large is counted in `slides_refused`. `state_file` keeps the next MOT transport identifier across restarts, so a receiver does not mistake a new picture for an old one. The slideshow needs variable size X-PAD, and the multiplexer has to signal it (`slideshow = on` in SYNWAVE-MUX).
 
-The logical frames go to `superframe_file` (read by SYNWAVE-MUX as `input.N = file:...`) and, with `edi_connect`, as EDI over TCP to the multiplexer (`input.N = tcp:...`). The connection is retried without blocking; while it is down only the newest frames are kept.
+The logical frames go to `superframe_file` (read by SYNWAVE-MUX as `input.N = file:...`) and as EDI to the multiplexer, to at most four addresses (see EDI output).
+
+## EDI output
+
+| Key | Meaning |
+|---|---|
+| `edi_connect = address:port` | EDI over TCP (`input.N = tcp:...` in SYNWAVE-MUX). The connection is retried without blocking; while it is down only the newest frames are kept. May be repeated. |
+| `edi_udp = address:port` | EDI over UDP, unicast or multicast (`input.N = udp:...`). May be repeated. |
+| `edi_protocol = deti` or `dsti` | `deti` (default) carries the items of a multiplex; `dsti` those of a single stream (STI-D), the form a contribution from an audio encoder usually takes. |
+| `edi_pft = on` | UDP only: the packets are cut into PFT fragments of at most `edi_mtu` bytes (1400). |
+| `edi_fec = 0` to `5` | With PFT: Reed-Solomon bytes so that this many lost fragments of a packet can be restored. |
+| `edi_timestamp_ms = N` | Time stamps N milliseconds ahead of the clock of the computer, which must be synchronised. Without the key no time stamp is sent. `edi_tai_utc` (37) is the number of seconds between TAI and UTC. |
 
 ## FM path
 
-`fm_input` (48 kHz PCM from one of the audio inputs below) goes through the multiband processor into `fm_output_file`: raw 32-bit floats, two channels at 192 kHz with pre-emphasis. When audio is missing the processor gets silence (`starved_frames`). Clock differences of a live source are the job of SYNWAVE-MEDIA.
+`fm_input` (48 kHz PCM from one of the audio inputs below) goes through the multiband processor into `fm_output_file`: raw 32-bit floats, two channels at 192 kHz with pre-emphasis. When audio is missing the processor gets silence (`starved_frames`).
 
 ## Audio inputs
 
@@ -34,18 +45,36 @@ The logical frames go to `superframe_file` (read by SYNWAVE-MUX as `input.N = fi
 | `file:NAME` | A WAV file, or raw PCM, played in a loop (at most 256 MB). |
 | `tcp:address:port` | Raw PCM from whoever connects. |
 | `rtp:address:port` | RTP with L16 or L24, unicast or multicast. Packets are put back in order; lost ones are counted, not made up. |
+| `sdp:NAME` | An AES67 (or other L16 / L24 at 48 kHz) stream described by an SDP file: address, port, payload type, sample size and 1 to 8 channels. `_pair = N` takes channels N and N+1. |
+| `alsa:DEVICE` | A sound card, USB or other, for example `alsa:default` or `alsa:plughw:CARD=Device`. It needs `arecord` (package `alsa-utils`) and Linux; `arecord -L` lists the devices. |
 | `http://host:port/path` | An Icecast style stream, without TLS or redirections. It needs `_decoder`, a program of yours that reads the stream and writes raw PCM. |
 | `command:...` | A program of yours that writes raw PCM. |
 
-No decoder is included. `command:` and `_decoder` run through the shell and need Linux, so only the operator of the machine should be able to write the configuration file.
+No decoder of compressed audio is included. `command:` and `_decoder` run through the shell and need Linux, so only the operator of the machine should be able to write the configuration file.
 
-`dab_input` needs `source = external` and Linux: the external encoder is given 16-bit PCM on its standard input. `dab_input = fm` gives it the audio of `fm_input`. The encoder of this repository does not code audio.
+`dab_input` needs `source = aac` (this encoder) or `source = external`, where the external encoder is given 16-bit PCM on its standard input (Linux). `dab_input = fm` gives it the audio of `fm_input`.
 
-The dynamic label is the title of an `http` stream, else the first line of `dls_file`, else the text of `pad_file`; `label_out_file` writes the label that is on for another program.
+Other keys of each input: `_gain_db` (-24 to 24), `_interface` (address of the network port for RTP and AES67 multicast).
+
+### Clock drift
+
+A sound card or a sender on the network runs on its own clock. For `alsa:`, `rtp:`, `sdp:` and `http:` inputs the audio goes through a buffer whose level is held at `_buffer_ms` (100, or 500 for `http:`) by resampling up to 500 ppm faster or slower, so nothing has to be dropped or repeated while the clocks differ. `_drift = on` or `off` changes the choice. The status file gives `drift_ppm`, `buffer_ms`, `underruns`, `overruns` and `drift_alarm` (the difference is larger than what can be corrected). The clock that an AES67 description names (PTP) is not followed.
+
+### Levels and silence
+
+The status file gives the peak and RMS level of the last second of each path in dBFS. A path is reported as `silent` when every sample has stayed under `silence_threshold_db` (-60) for `silence_after_s` seconds (30; 0 switches it off). With `silence_exit = on` the service then ends with exit code 3, for a supervisor to act on.
+
+## Label and slideshow
+
+The dynamic label is the title of an `http` stream, else what `dls_file` says, else the text of `pad_file`. `dls_file` holds lines `artist = ...`, `title = ...` or `text = ...`, a `StreamTitle='...';` block or one line `Artist - Title` (these get DL Plus tags), and `clear = on` removes the label. With `labels_file` (one label a line) those lines take turns with it, each for `label_seconds` (15). `charset = ebu` in `pad_file` sends the label in EBU Latin, one byte a character; a character it lacks is replaced by a similar one or `?`. `label_out_file` writes the label that is on for another program.
+
+`slides_dir` is watched: a picture that is new or has changed is sent first, the others follow in the order of their names, round and round. Pictures are JPEG or PNG of at most 51200 bytes and are sent as they are (no scaling); one that is not yet complete waits. `slide_seconds` leaves at least that time between two pictures and `slide_delete = on` removes each picture from the folder once it is queued. A file `NAME.params` beside a picture (for example `cover.jpg.params`) can give `category` and `slide` (1 to 255), `category_title`, `click_url` and `location_url`.
+
+The PAD of this service goes into its own super frames only: nothing can be added to those of an external encoder.
 
 ## Checking the output
 
-Point the multiplexer at this service and check its ETI, EDI or I/Q files with etisnoop, dablin or welle-cli (see the running guide of SYNWAVE-MUX). The dynamic label and the slideshow have not been tried with any receiver.
+Point the multiplexer at this service and check its ETI, EDI or I/Q files with etisnoop, dablin or welle-cli (see the running guide of SYNWAVE-MUX). The dynamic label and the slideshow have been read back with the software receiver of SYNWAVE-TOOLS, not with a radio.
 
 ## Stop, supervision and state
 

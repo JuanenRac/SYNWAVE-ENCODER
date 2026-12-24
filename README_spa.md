@@ -45,7 +45,7 @@ GPL-3.0-or-later - see LICENSE
 | Tecnología | C++20 |
 | Destino | Linux en el módulo de cómputo |
 | Licencia | GPL-3.0-or-later |
-| Pruebas | 33 (`ctest`) |
+| Pruebas | 34 (`ctest`) |
 
 ## 📡 Qué es
 
@@ -67,7 +67,7 @@ Solo FM, una portadora, sin amplificador de potencia. El trabajo empieza a la ve
 
 ### Interfaz de códec enchufable
 
-`include/synwave/codec.hpp` define cómo se conecta un códec de audio. SYNWAVE no incluye, enlaza ni distribuye ningún códec de audio real: el audio DAB+ necesita HE-AAC, y todo codificador abierto para él tiene condiciones de licencia o patentes incompatibles con la GPL de este proyecto. La interfaz permite escribir y probar sin él el montaje de tramas DAB+ (SYNWAVE-MUX construye el FIC, el MSC y el múltiplex) y permite que cada usuario enchufe el códec que elija, suministrado aparte y nunca añadido a este repositorio.
+`include/synwave/codec.hpp` define cómo se conecta un códec de audio. SYNWAVE no enlaza ni distribuye ningún códec de terceros: el codificador AAC LC y HE-AAC de este repositorio es propio (`docs/CODEC_STAGES.md`, con la nota de patentes). La interfaz permite además enchufar un códec elegido por el usuario, suministrado aparte.
 
 - `CodecConfig`: frecuencia de muestreo PCM, canales (1 o 2), tasa de bits objetivo (de 8 a 384 kbps) y muestras por canal en una trama (960 es la longitud de trama DAB+). `validate()` comprueba los rangos.
 - `PcmFrame`: una trama de flotantes entrelazados entre -1 y +1, exactamente `frame_samples * channels` valores.
@@ -91,16 +91,16 @@ Un complemento implementa `Codec`, registra una fábrica en el catálogo y se el
 
 `include/synwave/dab_pad.hpp` envía un texto con el audio: la etiqueta dinámica de ETSI EN 300 401 (apartado 7.4) y la orden de marcas DL Plus de ETSI TS 102 980.
 
-- `Inserter::set_message` recibe una etiqueta de hasta 128 bytes (UTF-8, o los caracteres que EBU Latin comparte con ASCII) y hasta cuatro marcas DL Plus; `next_pad_field` devuelve los bytes X-PAD y F-PAD de la siguiente trama de audio o unidad de acceso y repite la etiqueta hasta que cambie. `clear_display` pide a los receptores que la quiten.
+- `Inserter::set_message` recibe una etiqueta de hasta 128 bytes (UTF-8, o el repertorio EBU Latin con un byte por carácter) y hasta cuatro marcas DL Plus; `next_pad_field` devuelve los bytes X-PAD y F-PAD de la siguiente trama de audio o unidad de acceso y repite la etiqueta hasta que cambie. `clear_display` pide a los receptores que la quiten.
 - La etiqueta va en segmentos de 16 bytes, cada uno con su CRC, y completa antes de su orden DL Plus; los bits de alternancia y enlace siguen los cambios. X-PAD corto y X-PAD de tamaño variable, un subcampo de datos por campo.
 - `data_stream_element` envuelve un campo PAD como primer elemento de una unidad de acceso DAB+ (ETSI TS 102 563, apartado 5.4). El códec enchufable debe dejarle sitio, y el PAD de una unidad de acceso pertenece al audio de la siguiente.
 - Los ajustes y la etiqueta salen de un texto, véase `docs/examples/pad.conf`.
 
 Sin hacer: más de un subcampo de datos por campo, la conversión de otros caracteres a EBU Latin y la señalización de la aplicación en el FIC, que corresponde al multiplexor. No se ha probado con un receptor ni con un analizador externo.
 
-### Entradas de audio y títulos del flujo
+### Entradas de audio, EDI y datos del programa
 
-`include/synwave/stream_input.hpp` da el audio al servicio: un fichero en bucle, PCM sin comprimir por TCP, RTP con L16 o L24, un flujo HTTP de tipo Icecast o un programa del usuario. No se incluye ningún decodificador: los flujos comprimidos necesitan un programa del usuario. El título de un flujo o de un fichero de texto pasa a ser la etiqueta dinámica, y un codificador DAB+ externo puede recibir el audio por su entrada estándar (solo Linux). Los detalles están en `docs/RUNNING.md`.
+`include/synwave/stream_input.hpp` da el audio al servicio: un fichero en bucle, PCM sin comprimir por TCP, RTP con L16 o L24, AES67 descrito por un fichero SDP, una tarjeta de sonido (también USB) por ALSA, un flujo HTTP de tipo Icecast o un programa del usuario. Una fuente con reloj propio se remuestrea al del servicio, se informan los niveles y el silencio, y no se incluye ningún decodificador de audio comprimido. El multiplexor se alimenta con EDI por TCP o UDP, con PFT y Reed-Solomon si se quiere. La etiqueta dinámica puede alternar el título con mensajes de la emisora y las diapositivas salen de una carpeta vigilada. Los detalles están en `docs/RUNNING.md`.
 
 ## 🔧 Qué hay hoy
 
@@ -113,6 +113,7 @@ Sin hacer: más de un subcampo de datos por campo, la conversión de otros carac
 - `synwave-dabframes` empaqueta un fichero de unidades de acceso, tratadas como bytes opacos, en supertramas DAB+ para SYNWAVE-MUX y las comprueba; hay además una capa de tramas para el audio DAB clásico (MPEG Layer II). Ninguno codifica audio. También puede meter la etiqueta dinámica y el pase de diapositivas MOT en esas supertramas (sin probar con un receptor).
 
 Todos los ajustes salen de textos de configuración, véase `docs/examples/`. Todo se ejecuta en un equipo anfitrión con datos sintéticos; nada se ha ejecutado en hardware SYNWAVE.
+- Entradas en directo (tarjetas de sonido ALSA y USB, AES67 y RTP) con compensación de la deriva de reloj, niveles y detección de silencio; salida EDI por TCP y UDP; comprobadas en CI con otros programas por la dirección de bucle, no con equipos reales.
 
 ## 📊 Estado del proyecto
 

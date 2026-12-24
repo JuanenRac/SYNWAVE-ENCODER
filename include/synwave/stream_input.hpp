@@ -6,6 +6,7 @@
 #pragma once
 
 #include <algorithm>
+#include <cmath>
 #include <cstddef>
 #include <cstdint>
 #include <cstring>
@@ -20,7 +21,9 @@
 
 #include "synwave/audio_input.hpp"
 #include "synwave/contribution.hpp"
+#include "synwave/live_buffer.hpp"
 #include "synwave/pipe_process.hpp"
+#include "synwave/sdp.hpp"
 #include "synwave/text_config.hpp"
 
 #ifndef _WIN32
@@ -29,16 +32,18 @@
 
 namespace synwave::encoder::input {
 
-// Where the audio of the service comes from: a looped file, raw PCM over TCP, RTP with L16 or L24 (RFC 3550, 3551, 3190), an
-// Icecast style HTTP stream with its titles, or a program of the user that writes raw PCM. Whatever it is, the service takes
-// stereo floats at 48 kHz at its own pace. No audio decoder is included: compressed streams need a program of the user.
+// Where the audio of the service comes from: a looped file, raw PCM over TCP, RTP with L16 or L24 (RFC 3550, 3551, 3190),
+// an AES67 stream described by an SDP file, a sound card (ALSA, through arecord), an Icecast style HTTP stream with its
+// titles, or a program of the user that writes raw PCM. Whatever it is, the service takes stereo floats at 48 kHz at its own
+// pace; a source with its own clock is resampled to it (live_buffer.hpp). No audio decoder is included: compressed streams
+// need a program of the user.
 
 using Bytes = std::vector<std::uint8_t>;
 
 constexpr std::uint32_t kSampleRate = 48000;
 constexpr std::size_t kFileMaxBytes = 256U * 1024U * 1024U;
 
-enum class Kind { None, File, Tcp, Rtp, Http, Command };
+enum class Kind { None, File, Tcp, Rtp, Http, Command, Alsa, Sdp };
 
 struct Spec {
     Kind kind = Kind::None;
@@ -47,7 +52,15 @@ struct Spec {
     contribution::Endpoint endpoint;  // TCP and RTP: a numeric IPv4 address; HTTP: the port
 };
 
-// "file:NAME", "tcp:a.b.c.d:port", "rtp:a.b.c.d:port", "http://host[:port]/path" or "command:...". False leaves `out` as it was.
+// An ALSA device name such as default, hw:1,0 or plughw:CARD=Device: nothing that could say anything else to the shell.
+inline bool usable_device(std::string_view name) {
+    return !name.empty() && name.size() <= 64 && name.front() != '-' && std::all_of(name.begin(), name.end(), [](char c) {
+        return (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') || (c >= '0' && c <= '9') || std::string_view("_:,.=-").find(c) != std::string_view::npos;
+    });
+}
+
+// "file:NAME", "tcp:a.b.c.d:port", "rtp:a.b.c.d:port", "sdp:NAME", "alsa:DEVICE", "http://host[:port]/path" or
+// "command:...". False leaves `out` as it was.
 inline bool parse_spec(std::string_view value, Spec& out) {
     Spec s;
     const auto after = [&](std::string_view prefix) {
@@ -60,6 +73,15 @@ inline bool parse_spec(std::string_view value, Spec& out) {
     if (after("file:")) {
         s.kind = Kind::File;
         s.target = std::string(value);
+    } else if (after("sdp:")) {
+        s.kind = Kind::Sdp;
+        s.target = std::string(value);
+    } else if (after("alsa:")) {
+        s.kind = Kind::Alsa;
+        s.target = std::string(value);
+        if (!usable_device(value)) {
+            return false;
+        }
     } else if (after("command:")) {
         s.kind = Kind::Command;
         s.target = std::string(value);
@@ -464,10 +486,19 @@ inline std::string parse_wav(const Bytes& file, AudioFormat& format, std::size_t
     return "the WAV file has no audio";
 }
 
+// Drift compensation: Auto is on for sources that run on a clock of their own and cannot be held back (ALSA, RTP, AES67,
+// HTTP), off for files, TCP and programs.
+enum class Drift { Auto, On, Off };
+
 struct Settings {
     Spec spec;
-    AudioFormat format{};  // of raw PCM; a WAV file says its own
+    AudioFormat format{};  // of raw PCM; a WAV file or an SDP description says its own
     std::string decoder;   // HTTP only: a program that reads the stream and writes raw PCM in `format`
+    Drift drift = Drift::Auto;
+    unsigned buffer_ms = 0;  // target of the drift buffer; 0 = 100 ms, 500 ms for HTTP
+    int gain_db = 0;
+    std::string interface;  // RTP and AES67 multicast: the address of the network port; empty lets the system choose
+    unsigned pair = 1;      // AES67 with more than two channels: the first channel of the stereo pair taken
 };
 
 // One audio input. Every call of read() gives the next `frames` sample frames as interleaved stereo at 48 kHz.
@@ -495,7 +526,19 @@ public:
         if (spec.kind == Kind::File) {
             return open_file();
         }
-        if (spec.kind == Kind::Rtp && format_.format == SampleFormat::F32) {
+        wire_channels_ = format_.channels;
+        if (spec.kind == Kind::Sdp) {
+            const std::string problem = open_description();
+            if (!problem.empty()) {
+                return problem;
+            }
+        }
+        const bool own_clock = spec.kind == Kind::Alsa || spec.kind == Kind::Rtp || spec.kind == Kind::Sdp || spec.kind == Kind::Http;
+        if (settings_.drift == Drift::On || (settings_.drift == Drift::Auto && own_clock)) {
+            const unsigned target = settings_.buffer_ms != 0 ? settings_.buffer_ms : spec.kind == Kind::Http ? 500U : 100U;
+            live_ = std::make_unique<LiveBuffer>(target);
+        }
+        if ((spec.kind == Kind::Rtp || spec.kind == Kind::Sdp) && format_.format == SampleFormat::F32) {
             return "RTP carries L16 (s16) or L24 (s24)";
         }
         if (dry_run) {
@@ -506,7 +549,15 @@ public:
                 listener_ = std::make_unique<contribution::TcpListener>();
                 return listener_->open(spec.endpoint) ? std::string() : "cannot listen on the address of the input";
             case Kind::Rtp:
+            case Kind::Sdp:
                 return open_udp() ? std::string() : "cannot listen for RTP on the address of the input";
+            case Kind::Alsa: {
+                const char* sample = format_.format == SampleFormat::S16 ? "S16_LE"
+                                     : format_.format == SampleFormat::S24 ? "S24_3LE" : "FLOAT_LE";
+                command_ = "exec arecord -q -D '" + spec.target + "' -t raw -f " + sample + " -r 48000 -c " +
+                           std::to_string(format_.channels) + " --period-time=10000 --buffer-time=200000";
+                return program_.start(command_, directory_);
+            }
             case Kind::Http:
                 http_ = std::make_unique<HttpStream>();
                 if (!http_->open(spec)) {
@@ -514,7 +565,8 @@ public:
                 }
                 return program_.start(settings_.decoder, directory_);
             case Kind::Command:
-                return program_.start(spec.target, directory_);
+                command_ = spec.target;
+                return program_.start(command_, directory_);
             default:
                 return "there is no input";
         }
@@ -533,6 +585,9 @@ public:
             }
         } else {
             receive(now_ms, need);
+            if (live_) {
+                return read_live(frames, stereo);
+            }
             if (buffer_.size() >= need) {
                 data.assign(buffer_.begin(), buffer_.begin() + static_cast<std::ptrdiff_t>(need));
                 buffer_.erase(buffer_.begin(), buffer_.begin() + static_cast<std::ptrdiff_t>(need));
@@ -544,18 +599,14 @@ public:
             ++starved_;
             return false;
         }
-        if (format_.channels == 2) {
-            stereo = std::move(samples);
-        } else {
-            stereo.clear();
-            stereo.reserve(frames * 2);
-            for (const float v : samples) {
-                stereo.push_back(v);
-                stereo.push_back(v);
-            }
-        }
+        to_stereo(samples, stereo);
+        apply_gain(stereo);
         return true;
     }
+
+    // The drift buffer, when this input has one.
+    const LiveBuffer* live() const { return live_.get(); }
+    Kind kind() const { return settings_.spec.kind; }
 
     // The title an HTTP stream sends, as it came; empty without one or while there is no connection.
     std::string title() const { return http_ && http_->connected() ? http_->title() : std::string(); }
@@ -564,11 +615,81 @@ public:
     std::size_t dropped_bytes() const { return dropped_; }
     std::size_t restarts() const { return restarts_ + (http_ ? http_->failures() : 0); }
     const char* kind_name() const {
-        constexpr const char* names[] = {"none", "file", "tcp", "rtp", "http", "command"};
+        constexpr const char* names[] = {"none", "file", "tcp", "rtp", "http", "command", "alsa", "aes67"};
         return names[static_cast<int>(settings_.spec.kind)];
     }
 
 private:
+    void to_stereo(std::vector<float>& samples, std::vector<float>& stereo) const {
+        if (format_.channels == 2) {
+            stereo = std::move(samples);
+            return;
+        }
+        stereo.clear();
+        stereo.reserve(samples.size() * 2);
+        for (const float v : samples) {
+            stereo.push_back(v);
+            stereo.push_back(v);
+        }
+    }
+
+    void apply_gain(std::vector<float>& stereo) const {
+        if (settings_.gain_db == 0) {
+            return;
+        }
+        const float gain = std::pow(10.0F, static_cast<float>(settings_.gain_db) / 20.0F);
+        for (float& v : stereo) {
+            v = std::clamp(v * gain, -1.0F, 1.0F);
+        }
+    }
+
+    // Everything that has arrived goes into the drift buffer; the service takes its frames from there.
+    bool read_live(std::size_t frames, std::vector<float>& stereo) {
+        const std::size_t whole = buffer_.size() - buffer_.size() % frame_bytes(format_);
+        std::vector<float> samples;
+        if (whole != 0 && decode_audio(format_, buffer_.data(), whole, samples)) {
+            std::vector<float> both;
+            to_stereo(samples, both);
+            live_->push(both.data(), both.size() / 2);
+        }
+        buffer_.erase(buffer_.begin(), buffer_.begin() + static_cast<std::ptrdiff_t>(whole));
+        if (!live_->read(frames, stereo)) {
+            ++starved_;
+            return false;
+        }
+        apply_gain(stereo);
+        return true;
+    }
+
+    std::string open_description() {
+        const std::filesystem::path path = std::filesystem::path(directory_) / std::filesystem::path(settings_.spec.target);
+        std::ifstream in(path, std::ios::binary);
+        std::string description(16384, '\0');
+        in.read(description.data(), static_cast<std::streamsize>(description.size()));
+        description.resize(static_cast<std::size_t>(in.gcount()));
+        if (description.empty()) {
+            return "cannot read " + settings_.spec.target;
+        }
+        SdpStream stream;
+        const std::string problem = parse_sdp(description, stream);
+        if (!problem.empty()) {
+            return settings_.spec.target + ": " + problem;
+        }
+        settings_.spec.endpoint = contribution::Endpoint{stream.address, stream.port};
+        sockaddr_in ignored{};
+        if (!contribution::to_address(settings_.spec.endpoint, ignored)) {
+            return settings_.spec.target + ": the address is not a numeric IPv4 address";
+        }
+        if (stream.channels > 1 && (settings_.pair < 1 || settings_.pair >= stream.channels)) {
+            return "the stream has no such pair of channels";
+        }
+        payload_type_ = static_cast<int>(stream.payload_type);
+        format_.format = stream.bits == 16 ? SampleFormat::S16 : SampleFormat::S24;
+        wire_channels_ = stream.channels;
+        format_.channels = stream.channels == 1 ? 1 : 2;
+        return std::string();
+    }
+
     std::string open_file() {
         const std::filesystem::path path = std::filesystem::path(directory_) / std::filesystem::path(settings_.spec.target);
         const std::string name = settings_.spec.target;
@@ -602,6 +723,11 @@ private:
 
     bool open_udp() {
         sockaddr_in address{};
+        ip_mreq group{};
+        group.imr_interface.s_addr = htonl(INADDR_ANY);
+        if (!settings_.interface.empty() && inet_pton(AF_INET, settings_.interface.c_str(), &group.imr_interface) != 1) {
+            return false;
+        }
         if (!contribution::detail::tcp_socket_ready() || !contribution::to_address(settings_.spec.endpoint, address)) {
             return false;
         }
@@ -612,6 +738,8 @@ private:
         contribution::detail::non_blocking(udp_);
         const int on = 1;
         setsockopt(udp_, SOL_SOCKET, SO_REUSEADDR, reinterpret_cast<const char*>(&on), sizeof(on));
+        const int room = 1 << 20;  // a stream of 1 ms packets must survive a late tick
+        setsockopt(udp_, SOL_SOCKET, SO_RCVBUF, reinterpret_cast<const char*>(&room), sizeof(room));
         const std::uint32_t host = ntohl(address.sin_addr.s_addr);
         const bool multicast = (host >> 28) == 0xEU;
         sockaddr_in local = address;
@@ -625,9 +753,7 @@ private:
             return false;
         }
         if (multicast) {
-            ip_mreq group{};
             group.imr_multiaddr = address.sin_addr;
-            group.imr_interface.s_addr = htonl(INADDR_ANY);
             if (setsockopt(udp_, IPPROTO_IP, IP_ADD_MEMBERSHIP, reinterpret_cast<const char*>(&group), sizeof(group)) != 0) {
                 close_socket();
                 return false;
@@ -640,7 +766,8 @@ private:
 
     // At most half a second waits. A sender that can be held back is held back; RTP cannot, so its oldest audio is dropped.
     void receive(std::int64_t now_ms, std::size_t need) {
-        const std::size_t limit = need * 20;
+        // With a drift buffer everything is taken as it comes; the buffer sees to its own level.
+        const std::size_t limit = live_ ? std::max<std::size_t>(need * 80, buffer_.size() + need * 4) : need * 20;
         switch (settings_.spec.kind) {
             case Kind::Tcp:
                 if (listener_) {
@@ -648,10 +775,12 @@ private:
                 }
                 break;
             case Kind::Rtp:
+            case Kind::Sdp:
                 receive_rtp(limit);
                 break;
+            case Kind::Alsa:
             case Kind::Command:
-                restart(settings_.spec.target, now_ms);
+                restart(command_, now_ms);
                 program_.read(buffer_, limit);
                 break;
             case Kind::Http:
@@ -689,8 +818,14 @@ private:
             if (got <= 0) {
                 break;
             }
+            if (payload_type_ >= 0 && (got < 2 || (packet[1] & 0x7F) != payload_type_)) {
+                continue;  // another stream sent to the same group
+            }
             Bytes ordered;
             rtp_.push(packet, static_cast<std::size_t>(got), ordered);
+            if (wire_channels_ > 2) {
+                take_pair(ordered);
+            }
             const std::size_t width = bytes_per_sample(format_.format);
             if (format_.format != SampleFormat::F32) {  // L16 and L24 travel with the most significant byte first
                 for (std::size_t at = 0; at + width <= ordered.size(); at += width) {
@@ -708,8 +843,25 @@ private:
         }
     }
 
+    // Keeps the two channels of the pair from a payload with more.
+    void take_pair(Bytes& payload) const {
+        const std::size_t width = bytes_per_sample(format_.format);
+        const std::size_t step = width * wire_channels_;
+        std::size_t out = 0;
+        for (std::size_t at = 0; at + step <= payload.size(); at += step) {
+            const std::size_t from = at + (settings_.pair - 1) * width;
+            std::memmove(payload.data() + out, payload.data() + from, 2 * width);
+            out += 2 * width;
+        }
+        payload.resize(out);
+    }
+
     Settings settings_;
     std::string directory_;
+    std::string command_;
+    std::unique_ptr<LiveBuffer> live_;
+    unsigned wire_channels_ = 2;
+    int payload_type_ = -1;
     AudioFormat format_{};
     Bytes file_;
     std::size_t at_ = 0;

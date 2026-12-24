@@ -14,6 +14,7 @@
 #include <vector>
 
 #include "synwave/dabplus_superframe.hpp"
+#include "synwave/ebu_latin.hpp"
 #include "synwave/text_config.hpp"
 
 namespace synwave::encoder::pad {
@@ -99,9 +100,6 @@ inline bool next_code_point(std::string_view text, std::size_t& at, std::uint32_
     return true;
 }
 
-// The codes of the EBU Latin repertoire that are the same as ASCII. Anything else needs UTF-8.
-inline bool same_in_ebu(std::uint32_t c) { return c >= 0x20 && c <= 0x7A && c != 0x24 && c != 0x5C && c != 0x5E && c != 0x60; }
-
 constexpr std::uint32_t kLineBreak = 0x0A;
 constexpr std::uint32_t kEndOfHeadline = 0x0B;
 constexpr std::uint32_t kWordBreak = 0x1F;
@@ -111,7 +109,8 @@ constexpr std::uint32_t kWordBreak = 0x1F;
 // An empty string when the text can be sent as a dynamic label; otherwise the problem. `characters` gets the number of
 // characters on success.
 inline std::string validate_text(std::string_view text, Charset charset, std::size_t& characters) {
-    if (text.empty() || text.size() > kDlsMaxBytes) {
+    // In UTF-8 the limit of 128 bytes is on the text itself; in EBU Latin every character is one byte.
+    if (text.empty() || text.size() > (charset == Charset::Utf8 ? kDlsMaxBytes : 4 * kDlsMaxBytes)) {
         return "the label must be 1 to 128 bytes";
     }
     std::size_t count = 0;
@@ -126,6 +125,9 @@ inline std::string validate_text(std::string_view text, Charset charset, std::si
             return "the label is not valid UTF-8";
         }
         ++count;
+        if (charset == Charset::EbuLatin && ebu::code_of(c) < 0 && (c >= 0x20 && !(c >= 0x7F && c <= 0x9F))) {
+            return "the label has a character that EBU Latin does not have: use UTF-8";
+        }
         if (c == detail::kEndOfHeadline) {
             if (headline_ended) {
                 return "the label can end its headline only once";
@@ -142,15 +144,50 @@ inline std::string validate_text(std::string_view text, Charset charset, std::si
             if (c < 0x20 || (c >= 0x7F && c <= 0x9F)) {
                 return "the label has a control code that is not allowed";
             }
-            if (charset == Charset::EbuLatin && !detail::same_in_ebu(c)) {
-                return "the label has a character that needs UTF-8";
-            }
             ++line;
             ++displayed;
         }
     }
+    if (charset == Charset::EbuLatin && count > kDlsMaxBytes) {
+        return "the label must be 1 to 128 bytes";
+    }
     characters = count;
     return std::string();
+}
+
+// The bytes of a label in the character set it is sent in: UTF-8 as it is, or one EBU Latin code a character.
+inline std::string encode_label(std::string_view text, Charset charset) {
+    if (charset == Charset::Utf8) {
+        return std::string(text);
+    }
+    std::string out;
+    for (std::size_t at = 0; at < text.size();) {
+        std::uint32_t c = 0;
+        if (!detail::next_code_point(text, at, c)) {
+            break;
+        }
+        const int code = ebu::code_of(c);
+        out.push_back(static_cast<char>(code < 0 ? '?' : code));
+    }
+    return out;
+}
+
+// A title of unknown origin made safe for EBU Latin: a character the repertoire lacks becomes the nearest one it has.
+inline std::string to_ebu_repertoire(std::string_view text) {
+    std::string out;
+    for (std::size_t at = 0; at < text.size();) {
+        const std::size_t from = at;
+        std::uint32_t c = 0;
+        if (!detail::next_code_point(text, at, c)) {
+            break;
+        }
+        if (ebu::code_of(c) >= 0) {
+            out.append(text.substr(from, at - from));
+        } else {
+            out.push_back(static_cast<char>(ebu::substitute(c)));
+        }
+    }
+    return out;
 }
 
 inline std::string validate(const PadSettings& settings) {
@@ -240,12 +277,13 @@ class Inserter {
         if (!problem.empty()) {
             return problem;
         }
-        const bool new_label = !has_label_ || message.text != label_ || settings_.charset != label_charset_;
+        const std::string bytes = encode_label(message.text, settings_.charset);
+        const bool new_label = !has_label_ || bytes != label_ || settings_.charset != label_charset_;
         if (new_label) {
             label_toggle_ = sent_label_ ? !label_toggle_ : false;
             sent_label_ = true;
             has_label_ = true;
-            label_ = message.text;
+            label_ = bytes;
             label_charset_ = settings_.charset;
             if (command_ == std::vector<std::uint8_t>{0x01}) {
                 command_ = {0x00};  // a clear display after this label is another command

@@ -44,6 +44,21 @@ int main() {
     CHECK((known[1].bytes == Bytes{0x73, 0x00, 0x80, 0x00, 0x12, 0x01, 0x02, 0x00, 0x14, 0x00, 0x00, 0x00, 0x40, 0x0A, 0x04, 0x01,
                                    0x85, 0x00, 0x00, 0x00, 0x00, 0xCC, 0x06, 0x40, 0x61, 0x2E, 0x6A, 0x70, 0x67, 0xDE, 0x55}));
 
+    // Category and links: the header data group carries each as a parameter of variable length.
+    pad::SlideInfo info{2, 7, "News", "http://x.example/a", std::string(200, 'u')};
+    CHECK(pad::validate(info).empty());
+    const auto with = pad::MotEncoder().encode({0xFF, 0xD8, 0xFF, 0xE0}, "a.jpg", 1, info);
+    CHECK(with.size() == 4 && crc_ok(with[1].bytes));
+    const std::string header(with[1].bytes.begin(), with[1].bytes.end());
+    CHECK(header.find(std::string("\xE5\x02\x02\x07", 4)) != std::string::npos);
+    CHECK(header.find(std::string("\xE6\x04News", 6)) != std::string::npos);
+    CHECK(header.find(std::string("\xE7\x12http://x.example/a", 20)) != std::string::npos);
+    CHECK(header.find(std::string("\xE8\x80\xC8uuu", 6)) != std::string::npos);
+    CHECK(!pad::validate(pad::SlideInfo{1, 0, "", "", ""}).empty());
+    CHECK(!pad::validate(pad::SlideInfo{0, 0, "T", "", ""}).empty());
+    CHECK(!pad::validate(pad::SlideInfo{0, 0, "", "with blank", ""}).empty());
+    CHECK(mot.encode(image, "a.jpg", 1, pad::SlideInfo{300, 1, "", "", ""}).empty());
+
     pad::PadSchedule schedule;
     pad::PadSettings settings;
     settings.subfield_bytes = 48;

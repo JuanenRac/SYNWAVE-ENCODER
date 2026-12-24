@@ -18,5 +18,5 @@
   "parent": "SYNWAVE-CORE",
   "native_version": "0.0.4",
   "build": "cmake -S . -B build && cmake --build build && ctest --test-dir build",
-  "notes": "PCM audio input, FM pre-emphasis, a multiband FM audio processor library and a DAB+ data model with super frame packing and dynamic label; there is no DAB+ audio coding. Nothing has run on SYNWAVE hardware."
+  "notes": "PCM audio input, FM pre-emphasis, a multiband FM audio processor library and an encoder service with live audio inputs, its own AAC LC and HE-AAC encoder for DAB+, dynamic label, slideshow and EDI output. Nothing has run on SYNWAVE hardware."
 }

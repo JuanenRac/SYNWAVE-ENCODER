@@ -143,6 +143,7 @@ int test_rtp_order() {
 int test_rtp_socket() {
     input::Settings settings;
     CHECK(input::parse_spec("rtp:127.0.0.1:39492", settings.spec));
+    settings.drift = input::Drift::Off;  // the samples as they came; the drift buffer has its own tests
     input::Source source;
     CHECK(source.open(settings, ".", false).empty());
     CHECK(contribution::detail::tcp_socket_ready());
@@ -281,7 +282,7 @@ int test_http(const std::filesystem::path& dir) {
     }
     service::Config c;
     CHECK(service::parse_config("fm_input = http://127.0.0.1:" + std::to_string(server.port) +
-                                    "/live\nfm_input_decoder = cat\nfm_output_file = http.f32\nlabel_out_file = http.txt\n",
+                                    "/live\nfm_input_decoder = cat\nfm_input_buffer_ms = 50\nfm_output_file = http.f32\nlabel_out_file = http.txt\n",
                                 c)
               .empty());
     service::Service s;

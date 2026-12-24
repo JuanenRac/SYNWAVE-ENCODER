@@ -6,6 +6,8 @@
 #pragma once
 
 #include <algorithm>
+#include <cctype>
+#include <chrono>
 #include <cstddef>
 #include <cstdint>
 #include <cstring>
@@ -30,8 +32,10 @@
 #include "synwave/dab_pad.hpp"
 #include "synwave/external_encoder.hpp"
 #include "synwave/fm_processor.hpp"
+#include "synwave/levels.hpp"
 #include "synwave/mot.hpp"
 #include "synwave/now_playing.hpp"
+#include "synwave/pad_source.hpp"
 #include "synwave/pipe_process.hpp"
 #include "synwave/processor_settings.hpp"
 #include "synwave/stream_input.hpp"
@@ -44,7 +48,8 @@ namespace synwave::encoder::service {
 // from an external encoder, written to a file
 // and sent to the multiplexer. FM path: PCM at 48 kHz through the audio processor into a file. Both take their audio from the
 // inputs of stream_input.hpp; on the DAB+ path it is handed to the external encoder. The label of the PAD comes from the title
-// of a stream, a text file or pad_file. The caller owns the clock and calls tick() every 24 ms (tools/synwave_encoderd.cpp).
+// of a stream, a text file or pad_file, alone or in turn with the lines of labels_file. The multiplexer can be reached over
+// TCP and UDP, at more than one address. The caller owns the clock and calls tick() every 24 ms (tools/synwave_encoderd.cpp).
 // The own encoder (source = aac) is AAC LC without SBR; it can be left out of a build (SYNWAVE_NO_AAC_ENCODER). Nothing is
 // emitted.
 
@@ -52,6 +57,7 @@ using Bytes = std::vector<std::uint8_t>;
 
 constexpr std::int64_t kFrameMs = 24;
 constexpr std::size_t kFmFramesPerTick = 1152;  // 24 ms at 48 kHz
+constexpr std::size_t kMaxEdiOutputs = 4;
 
 enum class Source { Off, Silence, External, Aac };
 
@@ -67,12 +73,26 @@ struct Config {
     std::string state_file;     // remembers the next MOT transport id
     std::string superframe_file;
     std::uint32_t file_max_mb = 100;
-    std::optional<contribution::Endpoint> edi_connect;
+    std::vector<contribution::Endpoint> edi_connect;  // TCP, at most kMaxEdiOutputs together with edi_udp
+    std::vector<contribution::Endpoint> edi_udp;
+    bool edi_dsti = false;   // edi_protocol = dsti: a single stream (STI-D) in place of the DETI items
+    bool edi_pft = false;    // UDP only: PFT fragments
+    unsigned edi_fec = 0;    // lost fragments that Reed-Solomon can restore, 0 to 5
+    unsigned edi_mtu = 1400;
+    std::optional<std::uint32_t> edi_timestamp_ms;  // time stamps this far ahead of the clock of the computer
+    unsigned edi_tai_utc = 37;                      // seconds between TAI and UTC, for the time stamps
     input::Settings fm_input;
     input::Settings dab_input;   // audio handed to the external encoder on its standard input
     bool dab_input_is_fm = false;  // dab_input = fm: the same audio as the FM path
     std::string dls_file;        // the title of what is playing, first line; read again when it changes
     std::string label_out_file;  // the label that is on, for another program (an external encoder, RDS)
+    std::string labels_file;     // more labels, one a line, sent in turn with the title or the text of pad_file
+    std::uint32_t label_seconds = 15;
+    std::uint32_t slide_seconds = 0;  // the shortest time from one picture to the next
+    bool slide_delete = false;        // a picture is removed from slides_dir once it is queued
+    int silence_threshold_db = -60;
+    unsigned silence_after_s = 30;  // 0: no silence detection
+    bool silence_exit = false;      // end the service on silence, for a supervisor to act on
     bool dry_run = false;        // --check: read files, open nothing
     std::string fm_output_file;
     std::string processor_file;  // station settings of the processor
@@ -98,6 +118,16 @@ inline std::string parse_config(std::string_view source, Config& config) {
         contribution::Endpoint endpoint;
         input::Settings* in = key.rfind("fm_input", 0) == 0 ? &c.fm_input : key.rfind("dab_input", 0) == 0 ? &c.dab_input : nullptr;
         const std::string option = in == nullptr ? std::string() : key.substr(key.find("input") + 5);
+        const auto signed_number = [&](long low, long high, int& out) {
+            const bool minus = !value.empty() && value.front() == '-';
+            unsigned long magnitude = 0;
+            if (!text::to_unsigned(minus ? value.substr(1) : value, 10, 1000UL, magnitude)) {
+                return false;
+            }
+            const long number = minus ? -static_cast<long>(magnitude) : static_cast<long>(magnitude);
+            out = static_cast<int>(number);
+            return number >= low && number <= high;
+        };
         if (key == "source") {
             ok = value == "off" || value == "silence" || value == "external" || value == "aac";
             c.source = value == "off" ? Source::Off : value == "external" ? Source::External
@@ -125,9 +155,43 @@ inline std::string parse_config(std::string_view source, Config& config) {
         } else if (key == "file_max_mb") {
             ok = text::to_unsigned(value, 10, 100000UL, whole) && whole >= 1;
             c.file_max_mb = static_cast<std::uint32_t>(whole);
-        } else if (key == "edi_connect") {
-            ok = contribution::parse_endpoint(value, endpoint);
-            c.edi_connect = endpoint;
+        } else if (key == "edi_connect" || key == "edi_udp") {
+            ok = contribution::parse_endpoint(value, endpoint) && c.edi_connect.size() + c.edi_udp.size() < kMaxEdiOutputs;
+            (key == "edi_udp" ? c.edi_udp : c.edi_connect).push_back(endpoint);
+        } else if (key == "edi_protocol") {
+            ok = value == "deti" || value == "dsti";
+            c.edi_dsti = value == "dsti";
+        } else if (key == "edi_pft") {
+            ok = text::to_bool(value, c.edi_pft);
+        } else if (key == "edi_fec") {
+            ok = text::to_unsigned(value, 10, 5UL, whole);
+            c.edi_fec = static_cast<unsigned>(whole);
+        } else if (key == "edi_mtu") {
+            ok = text::to_unsigned(value, 10, 16383UL, whole) && whole >= 64;
+            c.edi_mtu = static_cast<unsigned>(whole);
+        } else if (key == "edi_timestamp_ms") {
+            ok = text::to_unsigned(value, 10, 60000UL, whole);
+            c.edi_timestamp_ms = static_cast<std::uint32_t>(whole);
+        } else if (key == "edi_tai_utc") {
+            ok = text::to_unsigned(value, 10, 287UL, whole) && whole >= 32;
+            c.edi_tai_utc = static_cast<unsigned>(whole);
+        } else if (key == "labels_file") {
+            c.labels_file = std::string(value);
+        } else if (key == "label_seconds") {
+            ok = text::to_unsigned(value, 10, 600UL, whole) && whole >= 5;
+            c.label_seconds = static_cast<std::uint32_t>(whole);
+        } else if (key == "slide_seconds") {
+            ok = text::to_unsigned(value, 10, 3600UL, whole);
+            c.slide_seconds = static_cast<std::uint32_t>(whole);
+        } else if (key == "slide_delete") {
+            ok = text::to_bool(value, c.slide_delete);
+        } else if (key == "silence_threshold_db") {
+            ok = signed_number(-100, -10, c.silence_threshold_db);
+        } else if (key == "silence_after_s") {
+            ok = text::to_unsigned(value, 10, 3600UL, whole);
+            c.silence_after_s = static_cast<unsigned>(whole);
+        } else if (key == "silence_exit") {
+            ok = text::to_bool(value, c.silence_exit);
         } else if (in != nullptr && option.empty()) {
             if (key == "dab_input" && value == "fm") {
                 c.dab_input_is_fm = true;
@@ -139,6 +203,21 @@ inline std::string parse_config(std::string_view source, Config& config) {
         } else if (in != nullptr && option == "_channels") {
             ok = text::to_unsigned(value, 10, 2UL, whole) && whole >= 1;
             in->format.channels = static_cast<unsigned>(whole);
+        } else if (in != nullptr && option == "_drift") {
+            ok = value == "auto" || value == "on" || value == "off";
+            in->drift = value == "on" ? input::Drift::On : value == "off" ? input::Drift::Off : input::Drift::Auto;
+        } else if (in != nullptr && option == "_buffer_ms") {
+            ok = text::to_unsigned(value, 10, 2000UL, whole) && (whole == 0 || whole >= 20);
+            in->buffer_ms = static_cast<unsigned>(whole);
+        } else if (in != nullptr && option == "_gain_db") {
+            ok = signed_number(-24, 24, in->gain_db);
+        } else if (in != nullptr && option == "_interface") {
+            contribution::Endpoint check;
+            ok = contribution::parse_endpoint(std::string(value) + ":1", check);
+            in->interface = std::string(value);
+        } else if (in != nullptr && option == "_pair") {
+            ok = text::to_unsigned(value, 10, 7UL, whole) && whole >= 1;
+            in->pair = static_cast<unsigned>(whole);
         } else if (in != nullptr && option == "_decoder") {
             ok = value.size() <= 1024 && text::printable(value);
             in->decoder = std::string(value);
@@ -172,6 +251,9 @@ inline std::string parse_config(std::string_view source, Config& config) {
     }
     if (c.source == Source::External && c.external_file.empty()) {
         return "source = external needs external_file";
+    }
+    if (c.edi_fec != 0 && !c.edi_pft) {
+        return "edi_fec needs edi_pft = on";
     }
     const bool fm_input = c.fm_input.spec.kind != input::Kind::None;
     const bool dab_input = c.dab_input.spec.kind != input::Kind::None || c.dab_input_is_fm;
@@ -256,9 +338,27 @@ public:
         if (!config.superframe_file.empty() && !superframes_.open(path(config.superframe_file), limit)) {
             return "cannot write " + config.superframe_file;
         }
-        if (config.edi_connect && !sender_.open(*config.edi_connect)) {
-            return "edi_connect cannot be used";
+        for (const contribution::Endpoint& endpoint : config.edi_connect) {
+            senders_.push_back(std::make_unique<contribution::TcpSender>());
+            if (!senders_.back()->open(endpoint)) {
+                return "edi_connect cannot be used";
+            }
         }
+        std::optional<pft::Options> fragments;
+        if (config.edi_pft) {
+            fragments.emplace();
+            fragments->fec = config.edi_fec != 0;
+            fragments->recoverable = config.edi_fec;
+            fragments->mtu = config.edi_mtu;
+        }
+        for (const contribution::Endpoint& endpoint : config.edi_udp) {
+            datagrams_.push_back(std::make_unique<contribution::UdpSender>());
+            if (!datagrams_.back()->open(endpoint, fragments)) {
+                return "edi_udp cannot be used";
+            }
+        }
+        dab_meter_.configure(config.silence_threshold_db, config.silence_after_s);
+        fm_meter_.configure(config.silence_threshold_db, config.silence_after_s);
         if (config.source == Source::External) {
             std::string text;
             if (!read_file(path(config.external_file), text)) {
@@ -308,6 +408,9 @@ public:
         if (processor_ && !fm_source_->read(now_ms, kFmFramesPerTick, fm_audio)) {
             ++fm_starved_;
         }
+        if (processor_) {
+            fm_meter_.push(fm_audio);
+        }
         if (frames_ % 5 == 0) {
             update_label(now_ms);
         }
@@ -326,12 +429,14 @@ public:
             if (!pending_.empty()) {
                 const Bytes& frame = pending_.front();
                 superframes_.write(frame.data(), frame.size());
-                sender_.send(contribution::af_packet(frames_, config_.subchannel_id, frame), now_ms);
+                send(frame, now_ms);
                 pending_.pop_front();
                 ++frames_sent_;
             } else {
                 ++underruns_;
-                sender_.flush(now_ms);
+                for (const auto& sender : senders_) {
+                    sender->flush(now_ms);
+                }
             }
         }
         if (processor_) {
@@ -342,6 +447,9 @@ public:
 
     std::uint64_t frames() const { return frames_; }
 
+    // True when silence_exit is on and an input of the service has been silent for silence_after_s.
+    bool silent_exit_due() const { return config_.silence_exit && (dab_meter_.silent() || (processor_ && fm_meter_.silent())); }
+
     std::string status() const {
         std::ostringstream out;
         out << "{\"service\":\"synwave-encoderd\",\"frames\":" << frames_ << ",\"dab\":{\"source\":\""
@@ -350,10 +458,12 @@ public:
             << "\",\"frames_sent\":" << frames_sent_ << ",\"underruns\":" << underruns_
             << ",\"pad_inserted\":" << (pad_on_ ? "true" : "false") << ",\"pad_skipped\":" << pad_skipped_
             << ",\"slides_sent\":" << slides_ << ",\"slides_refused\":" << slides_refused_ << ",\"pad_errors\":" << pad_errors_
-            << ",\"connected\":" << (sender_.connected() ? "true" : "false") << ",\"packets_dropped\":" << sender_.dropped()
+            << ",\"connected\":" << (connected() ? "true" : "false") << ",\"packets_dropped\":" << dropped()
             << ",\"external_restarts\":" << external_restarts_ << ",\"input\":" << input_status(dab_source_.get())
+            << ",\"level\":" << level_status(dab_meter_, feeds_audio())
             << "},\"label\":\"" << label_source_ << "\",\"fm\":{\"on\":" << (processor_ ? "true" : "false")
-            << ",\"starved_frames\":" << fm_starved_ << ",\"silent_frames\":" << fm_silent_ << ",\"peak\":" << fm_peak_ << ",\"input\":" << input_status(fm_source_.get())
+            << ",\"starved_frames\":" << fm_starved_ << ",\"silent_frames\":" << fm_silent_ << ",\"peak\":" << fm_peak_
+            << ",\"input\":" << input_status(fm_source_.get()) << ",\"level\":" << level_status(fm_meter_, processor_ != nullptr)
             << "},\"output_errors\":" << superframes_.errors() + fm_output_.errors() << "}\n";
         return out.str();
     }
@@ -391,6 +501,64 @@ private:
         return true;
     }
 
+    // Whether the DAB+ path codes or hands on real audio.
+    bool feeds_audio() const { return feeds_encoder_ || config_.source == Source::Aac; }
+
+    bool connected() const {
+        return !senders_.empty() && std::all_of(senders_.begin(), senders_.end(), [](const auto& s) { return s->connected(); });
+    }
+
+    std::size_t dropped() const {
+        std::size_t total = 0;
+        for (const auto& sender : senders_) {
+            total += sender->dropped();
+        }
+        for (const auto& sender : datagrams_) {
+            total += sender->dropped();
+        }
+        return total;
+    }
+
+    void send(const Bytes& frame, std::int64_t now_ms) {
+        if (senders_.empty() && datagrams_.empty()) {
+            return;
+        }
+        contribution::AfOptions options;
+        options.dsti = config_.edi_dsti;
+        if (config_.edi_timestamp_ms) {
+            // The clock of the computer gives the first stamp; after that each frame is 24 ms later than the one before.
+            if (!stamp_started_) {
+                const auto unix_ms = std::chrono::duration_cast<std::chrono::milliseconds>(
+                                         std::chrono::system_clock::now().time_since_epoch())
+                                         .count();
+                stamp_base_ms_ = static_cast<std::int64_t>(unix_ms) + *config_.edi_timestamp_ms -
+                                 static_cast<std::int64_t>(frames_) * kFrameMs;
+                stamp_started_ = true;
+            }
+            options.time = contribution::timestamp_of(stamp_base_ms_ + static_cast<std::int64_t>(frames_) * kFrameMs,
+                                                      config_.edi_tai_utc);
+        }
+        const Bytes packet = contribution::af_packet(frames_, config_.subchannel_id, frame, options);
+        for (const auto& sender : senders_) {
+            sender->send(packet, now_ms);
+        }
+        for (const auto& sender : datagrams_) {
+            sender->send(packet);
+        }
+    }
+
+    static std::string level_status(const LevelMeter& meter, bool on) {
+        if (!on) {
+            return "null";
+        }
+        std::ostringstream out;
+        out.precision(1);
+        out << std::fixed << "{\"peak_dbfs\":[" << meter.peak_db(0) << "," << meter.peak_db(1) << "],\"rms_dbfs\":[" << meter.rms_db(0)
+            << "," << meter.rms_db(1) << "],\"silent\":" << (meter.silent() ? "true" : "false") << ",\"silent_s\":"
+            << meter.silent_seconds() << "}";
+        return out.str();
+    }
+
     static std::string input_status(const input::Source* source) {
         if (source == nullptr) {
             return "null";
@@ -398,7 +566,12 @@ private:
         std::ostringstream out;
         out << "{\"kind\":\"" << source->kind_name() << "\",\"starved_frames\":" << source->starved()
             << ",\"lost_packets\":" << source->lost_packets() << ",\"dropped_bytes\":" << source->dropped_bytes()
-            << ",\"restarts\":" << source->restarts() << "}";
+            << ",\"restarts\":" << source->restarts();
+        if (const input::LiveBuffer* live = source->live()) {
+            out << ",\"drift_ppm\":" << live->ppm() << ",\"buffer_ms\":" << live->level_ms() << ",\"underruns\":" << live->underruns()
+                << ",\"overruns\":" << live->overruns() << ",\"drift_alarm\":" << (live->drift_alarm() ? "true" : "false");
+        }
+        out << "}";
         return out.str();
     }
 
@@ -407,7 +580,7 @@ private:
         const bool titles = !config_.dls_file.empty() || config_.fm_input.spec.kind == input::Kind::Http ||
                             config_.dab_input.spec.kind == input::Kind::Http;
         if (config_.pad_file.empty()) {
-            if (!pad_on_ && (titles || !config_.slides_dir.empty())) {
+            if (!pad_on_ && (titles || !config_.slides_dir.empty() || !config_.labels_file.empty())) {
                 pad_settings_.dl_plus = titles;
                 pad_on_ = schedule_.configure(pad_settings_).empty();
             }
@@ -440,20 +613,49 @@ private:
         return std::string();
     }
 
-    // The first line of dls_file, cleaned; empty when there is no file or it says nothing.
-    std::string file_title() const {
-        if (config_.dls_file.empty()) {
+    // Up to 4096 bytes of a text file; empty when there is none.
+    std::string small_file(const std::string& name) const {
+        if (name.empty()) {
             return std::string();
         }
-        std::ifstream in(path(config_.dls_file), std::ios::binary);
-        std::string line(512, '\0');
-        in.read(line.data(), static_cast<std::streamsize>(line.size()));
-        line.resize(static_cast<std::size_t>(in.gcount()));
-        return pad::clean_title(line.substr(0, line.find('\n')));
+        std::ifstream in(path(name), std::ios::binary);
+        std::string data(4096, '\0');
+        in.read(data.data(), static_cast<std::streamsize>(data.size()));
+        data.resize(static_cast<std::size_t>(in.gcount()));
+        return data;
     }
 
-    // The label of this moment: the title of a stream, else dls_file, else the text of pad_file. A stream title stays for ten
-    // seconds after the connection is lost.
+    // What dls_file says is playing: lines of artist, title or text, a StreamTitle block or one line, as parse_now_playing
+    // reads them; of anything else the first line. `clear = on` asks receivers to remove the label.
+    std::string file_title(bool& clear) const {
+        const std::string data = small_file(config_.dls_file);
+        const std::string_view first = text::trim(std::string_view(data).substr(0, data.find('\n')));
+        clear = first == "clear = on";
+        if (clear) {
+            return std::string();
+        }
+        pad::NowPlaying now;
+        if (pad::parse_now_playing(data, now).empty()) {
+            return pad::clean_title(pad::message_of(now, false).text);
+        }
+        return pad::clean_title(data.substr(0, data.find('\n')));
+    }
+
+    // The lines of labels_file that say something, at most 32. A line that starts with '#' is a comment.
+    std::vector<std::string> extra_labels() const {
+        std::vector<std::string> out;
+        const std::string data = small_file(config_.labels_file);
+        for (const text::Line& line : text::lines_of(data)) {
+            std::string label = pad::clean_title(std::string(line.content));
+            if (!label.empty() && out.size() < 32) {
+                out.push_back(std::move(label));
+            }
+        }
+        return out;
+    }
+
+    // The label of this moment: the title of a stream, else dls_file, else the text of pad_file; with labels_file those lines
+    // take turns with it. A stream title stays for ten seconds after the connection is lost.
     void update_label(std::int64_t now_ms) {
         if (!load_pad().empty()) {
             ++pad_errors_;
@@ -472,8 +674,9 @@ private:
             title = stream_title_;
         }
         const char* source = "stream";
+        bool clear = false;
         if (title.empty()) {
-            title = file_title();
+            title = file_title(clear);
             source = "file";
         }
         pad::Message message;
@@ -483,11 +686,26 @@ private:
                 item_toggle_ = !item_toggle_;
             }
             message = pad::title_message(title, pad_settings_.dl_plus, item_toggle_);
-        } else if (pad_loaded_) {
+        } else if (pad_loaded_ && !clear) {
             message = pad_message_;
             source = "pad";
         } else {
             source = "none";
+        }
+        if (!clear && !config_.labels_file.empty()) {
+            const std::vector<std::string> extra = extra_labels();
+            const std::size_t own = message.text.empty() ? 0 : 1;
+            if (!extra.empty()) {
+                const std::size_t turn = static_cast<std::size_t>(now_ms / (static_cast<std::int64_t>(config_.label_seconds) * 1000)) %
+                                         (extra.size() + own);
+                if (turn >= own) {
+                    message = pad::Message{extra[turn - own], {}, item_toggle_, true};
+                    source = "labels";
+                }
+            }
+        }
+        if (pad_on_ && pad_settings_.charset == pad::Charset::EbuLatin) {
+            message.text = pad::to_ebu_repertoire(message.text);  // one character for one, so the tags still fit
         }
         label_source_ = source;
         if (pad_on_) {
@@ -529,6 +747,7 @@ private:
         } else {
             audio = fm_audio;
         }
+        dab_meter_.push(audio);
         if (!program_.running()) {
             if (now_ms < restart_ms_) {
                 return;
@@ -577,34 +796,125 @@ private:
         }
     }
 
-    // Queues the next picture of the directory. The same picture keeps its transport id; a new or changed one gets a new id,
-    // also after a restart (state_file).
+    // Whether a picture that starts as a JPEG or PNG also ends as one: a file that is still being written is left for later.
+    static bool complete_image(const std::vector<std::uint8_t>& image) {
+        const unsigned subtype = pad::image_subtype(image);
+        if (subtype == 1) {
+            for (std::size_t i = image.size() - 1; i > 0 && image.size() - i <= 1024; --i) {
+                if (image[i] == 0xD9 && image[i - 1] == 0xFF) {
+                    return true;
+                }
+            }
+            return false;
+        }
+        if (subtype == 3) {
+            static constexpr std::uint8_t kEnd[] = {'I', 'E', 'N', 'D', 0xAE, 0x42, 0x60, 0x82};
+            return image.size() >= 16 && std::equal(std::begin(kEnd), std::end(kEnd), image.end() - 8);
+        }
+        return true;  // not a picture: refused by the caller
+    }
+
+    // The category and links of a picture, from NAME.params beside it: category, slide, category_title, click_url,
+    // location_url. A damaged file gives the picture without them and counts as a PAD error.
+    pad::SlideInfo slide_info(const std::filesystem::path& picture) {
+        std::filesystem::path file = picture;
+        file += ".params";
+        std::string data;
+        pad::SlideInfo info;
+        if (!read_file(file.string(), data)) {
+            return info;
+        }
+        bool ok = data.size() <= 4096;
+        for (const text::Line& line : text::lines_of(data)) {
+            std::string key;
+            std::string_view value;
+            unsigned long whole = 0;
+            if (!ok || !text::split_pair(line.content, key, value)) {
+                ok = false;
+                break;
+            }
+            if (key == "category" || key == "slide") {
+                ok = text::to_unsigned(value, 10, 255UL, whole);
+                (key == "category" ? info.category : info.slide) = static_cast<unsigned>(whole);
+            } else if (key == "category_title") {
+                info.category_title = std::string(value);
+            } else if (key == "click_url") {
+                info.click_url = std::string(value);
+            } else if (key == "location_url") {
+                info.location_url = std::string(value);
+            } else {
+                ok = false;
+            }
+        }
+        if (!ok || !pad::validate(info).empty()) {
+            ++pad_errors_;
+            return pad::SlideInfo{};
+        }
+        return info;
+    }
+
+    // Queues the next picture of the watched directory: one that is new or has changed goes first, else the one after the
+    // last by name, round and round. The same picture keeps its transport id; a new or changed one gets a new id, also after
+    // a restart (state_file).
     void queue_slide() {
-        std::vector<std::filesystem::path> files;
+        const std::int64_t now = static_cast<std::int64_t>(frames_) * kFrameMs;
+        if (slide_queued_ && now - slide_ms_ < static_cast<std::int64_t>(config_.slide_seconds) * 1000) {
+            return;
+        }
+        std::map<std::string, std::pair<std::filesystem::path, std::filesystem::file_time_type>> files;
         std::error_code error;
         for (std::filesystem::directory_iterator it(path(config_.slides_dir), error), end; !error && it != end; it.increment(error)) {
-            const std::string extension = it->path().extension().string();
+            std::string extension = it->path().extension().string();
+            std::transform(extension.begin(), extension.end(), extension.begin(),
+                           [](unsigned char c) { return static_cast<char>(std::tolower(c)); });
             if (extension == ".jpg" || extension == ".jpeg" || extension == ".png") {
-                files.push_back(it->path());
+                std::error_code unknown;
+                files.emplace(it->path().filename().string(), std::make_pair(it->path(), it->last_write_time(unknown)));
             }
         }
         if (files.empty()) {
             return;
         }
-        std::sort(files.begin(), files.end());
-        const std::filesystem::path& file = files[next_slide_++ % files.size()];
+        auto chosen = files.end();
+        for (auto it = files.begin(); it != files.end() && chosen == files.end(); ++it) {
+            const auto seen = shown_.find(it->first);
+            if (seen == shown_.end() || seen->second != it->second.second) {
+                chosen = it;
+            }
+        }
+        if (chosen == files.end()) {
+            chosen = files.upper_bound(last_slide_);
+            if (chosen == files.end()) {
+                chosen = files.begin();
+            }
+        }
+        const std::string name = chosen->first;
+        const std::filesystem::path file = chosen->second.first;
         std::string data;
         const std::uintmax_t size = std::filesystem::file_size(file, error);
-        if (error || size > pad::kSlideMaxBytes || !read_file(file.string(), data)) {
+        const bool readable = !error && size <= pad::kSlideMaxBytes && read_file(file.string(), data);
+        const std::vector<std::uint8_t> image(data.begin(), data.end());
+        if (readable && !complete_image(image)) {
+            last_slide_ = name;  // not marked as shown: it goes as soon as it is whole
+            return;
+        }
+        if (shown_.size() >= 1000) {
+            shown_.clear();
+        }
+        shown_[name] = chosen->second.second;
+        last_slide_ = name;
+        if (!readable) {
             ++slides_refused_;
             return;
         }
-        const std::vector<std::uint8_t> image(data.begin(), data.end());
-        const std::string name = file.filename().string();
-        const auto key = std::make_pair(name, std::make_pair(image.size(), dabplus::au_crc(image.data(), image.size())));
-        auto known = transport_ids_.find(key);
+        const pad::SlideInfo info = slide_info(file);
+        std::string identity = name + '\n' + info.category_title + '\n' + info.click_url + '\n' + info.location_url + '\n' +
+                               std::to_string(info.category * 256 + info.slide) + '\n' + data;
+        const auto key = std::make_pair(identity.size(), dabplus::au_crc(reinterpret_cast<const std::uint8_t*>(identity.data()),
+                                                                         identity.size()));
+        auto known = transport_ids_.find({name, key});
         const std::uint16_t id = known != transport_ids_.end() ? known->second : next_transport_id_;
-        const std::vector<pad::PadGroup> groups = mot_.encode(image, name, id);
+        const std::vector<pad::PadGroup> groups = mot_.encode(image, name, id, info);
         if (groups.empty() || !schedule_.queue(groups)) {
             ++slides_refused_;
             return;
@@ -613,7 +923,7 @@ private:
             if (transport_ids_.size() >= 1000) {
                 transport_ids_.clear();
             }
-            transport_ids_[key] = id;
+            transport_ids_[{name, key}] = id;
             ++next_transport_id_;
             if (!config_.state_file.empty()) {
                 std::ofstream out(path(config_.state_file), std::ios::trunc);
@@ -621,6 +931,15 @@ private:
             }
         }
         ++slides_;
+        slide_queued_ = true;
+        slide_ms_ = now;
+        if (config_.slide_delete) {
+            std::filesystem::remove(file, error);
+            std::filesystem::path params = file;
+            params += ".params";
+            std::filesystem::remove(params, error);
+            shown_.erase(name);
+        }
     }
 
     // Five logical frames of silent DAB+ audio with the PAD of this moment.
@@ -662,6 +981,7 @@ private:
             audio = fm_audio;
         }
         audio.resize(kFmFramesPerTick * 2, 0.0F);
+        dab_meter_.push(audio);
         if (frames_ == 0) {
             make_super_frame();
         }
@@ -795,7 +1115,12 @@ private:
 #endif
     std::deque<Bytes> pending_;  // logical frames of the super frames still to send
     RollingFile superframes_;
-    contribution::TcpSender sender_;
+    std::vector<std::unique_ptr<contribution::TcpSender>> senders_;
+    std::vector<std::unique_ptr<contribution::UdpSender>> datagrams_;
+    bool stamp_started_ = false;
+    std::int64_t stamp_base_ms_ = 0;
+    LevelMeter dab_meter_;
+    LevelMeter fm_meter_;
 
     pad::PadSettings pad_settings_;
     pad::PadSchedule schedule_;
@@ -805,7 +1130,10 @@ private:
     bool pad_on_ = false;
     std::map<std::pair<std::string, std::pair<std::size_t, std::uint16_t>>, std::uint16_t> transport_ids_;
     std::uint16_t next_transport_id_ = 1;
-    std::size_t next_slide_ = 0;
+    std::map<std::string, std::filesystem::file_time_type> shown_;  // pictures already queued, with their time of writing
+    std::string last_slide_;
+    bool slide_queued_ = false;
+    std::int64_t slide_ms_ = 0;
 
     external::Settings external_settings_;
     std::unique_ptr<external::Process> process_;
