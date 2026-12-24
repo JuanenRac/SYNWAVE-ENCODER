@@ -45,7 +45,7 @@ GPL-3.0-or-later - see LICENSE
 | Stack | C++20 |
 | Target | Linux on the compute module |
 | License | GPL-3.0-or-later |
-| Tests | 26 (`ctest`) |
+| Tests | 30 (`ctest`) |
 
 ## 📡 What it is
 
@@ -106,7 +106,7 @@ Not done: more than one data sub-field per field, the conversion of other charac
 - A multiband FM audio processor (48 kHz in, 192 kHz out), as a library tried on synthetic signals.
 - A codec registry in C++ that reports that no codec is available yet, and the pluggable codec interface described above. There is no real audio codec.
 - A service runs both paths: DAB+ super frames with silent audio or from an external encoder chosen by the user, with dynamic label and slideshow, to a file or as EDI over TCP. The first stages of an AAC encoder of its own exist and cannot code audio yet.
-- `synwave-dabframes` packs a file of access units, taken as opaque bytes, into DAB+ super frames for SYNWAVE-MUX and checks them; there is also a frame layer for classic DAB audio (MPEG Layer II). Neither codes audio.
+- `synwave-dabframes` packs a file of access units, taken as opaque bytes, into DAB+ super frames for SYNWAVE-MUX and checks them; there is also a frame layer for classic DAB audio (MPEG Layer II). Neither codes audio. It can also put the dynamic label and the MOT slideshow into those super frames (not tried with a receiver).
 
 All settings come from configuration texts, see `docs/examples/`. Everything runs on a host with synthetic data; nothing has run on SYNWAVE hardware.
 
