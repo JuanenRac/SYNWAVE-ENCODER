@@ -4,6 +4,8 @@ All notable changes to this project are documented here.
 
 ## [Unreleased]
 
+- HE-AAC (spectral band replication) in the AAC encoder (`include/synwave/sbr_encoder.hpp`), off unless asked for: `sbr = on` in the service, `--sbr on` in `synwave-aacenc`, at 48 kHz. Own 64 band analysis bank, a core at 24 kHz, envelopes, noise floors and inverse filtering; no parametric stereo, coupling or added sinusoids. Checked with software decoders only. HE-AAC may need a patent licence: see `docs/CODEC_STAGES.md`.
+- The two SBR Huffman code books are established and checked against a decoder used as a black box (`tools/derive_sbr_tables.py`), the output is decoded and measured with libfaad2 in CI (`tools/sbr_check.py`), and the chain check also runs HE-AAC at 64 kbit/s into the dablin receiver.
 - CI check of the whole DAB+ path: audio through the AAC encoder, the multiplexer of SYNWAVE-MUX and an ETI file into the dablin receiver (`tools/chain_check.py`).
 - AAC LC encoder of SYNWAVE's own for DAB+ (`include/synwave/aac_encoder.hpp`): 960 sample frames at 48 or 32 kHz, mono or stereo, block switching, mid/side stereo, a masking model and a rate loop over each audio super frame, with PAD data. No HE-AAC or parametric stereo yet, so it is meant for about 96 kbit/s and up in stereo. AAC may need a patent licence: see `docs/CODEC_STAGES.md`.
 - `synwave-aacenc`: DAB+ super frames from raw PCM, offline.

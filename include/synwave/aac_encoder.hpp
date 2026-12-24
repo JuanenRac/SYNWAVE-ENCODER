@@ -20,20 +20,26 @@
 #include "synwave/aac_tables.hpp"
 #include "synwave/codec.hpp"
 #include "synwave/dabplus_superframe.hpp"
+#include "synwave/sbr_encoder.hpp"
 
 namespace synwave::encoder::aac {
 
 // SYNWAVE's own AAC LC encoder for DAB+: 960 samples per access unit at 48 or 32 kHz, mono or stereo. Long, start, short and
 // stop windows, mid/side stereo per band, a simple masking model and a loop that shares the bytes of a whole audio super
-// frame between its access units. Written from ISO/IEC 14496-3 and ETSI TS 102 563. There is no spectral band replication
-// and no parametric stereo yet, so it is meant for the higher bit rates (about 96 kbit/s and up for stereo). AAC may be
-// covered by patents: see docs/CODEC_STAGES.md.
+// frame between its access units. Written from ISO/IEC 14496-3 and ETSI TS 102 563. Without spectral band replication it
+// is meant for the higher bit rates (about 96 kbit/s and up for stereo). With it (sbr_encoder.hpp, off unless asked for)
+// the core here runs at 24 kHz. There is no parametric stereo. AAC may be covered by patents: see docs/CODEC_STAGES.md.
 
 // Scale factor band limits of the 960 and 120 line transforms at 48 and 32 kHz.
 inline constexpr std::array<std::uint16_t, 50> kLongBands = {
     0,   4,   8,   12,  16,  20,  24,  28,  32,  36,  40,  48,  56,  64,  72,  80,  88,  96,  108, 120, 132, 144, 160, 176, 196,
     216, 240, 264, 292, 320, 352, 384, 416, 448, 480, 512, 544, 576, 608, 640, 672, 704, 736, 768, 800, 832, 864, 896, 928, 960};
 inline constexpr std::array<std::uint16_t, 15> kShortBands = {0, 4, 8, 12, 16, 20, 28, 36, 44, 56, 68, 80, 96, 112, 120};
+// The same at 24 kHz, the core under spectral band replication.
+inline constexpr std::array<std::uint16_t, 47> kLongBands24 = {
+    0,   4,   8,   12,  16,  20,  24,  28,  32,  36,  40,  44,  52,  60,  68,  76,  84,  92,  100, 108, 116, 124, 136, 148,
+    160, 172, 188, 204, 220, 240, 260, 284, 308, 336, 364, 396, 432, 468, 508, 552, 600, 652, 704, 768, 832, 896, 960};
+inline constexpr std::array<std::uint16_t, 16> kShortBands24 = {0, 4, 8, 12, 16, 20, 24, 28, 36, 44, 52, 64, 76, 92, 108, 120};
 
 namespace detail {
 
@@ -303,10 +309,12 @@ struct Settings {
     unsigned sample_rate = 48000;  // 48000 or 32000
     unsigned channels = 2;         // 1 or 2
     unsigned bitrate_kbps = 128;   // of the sub-channel or of the access units; sets the audio bandwidth
+    bool sbr_core = false;         // the core under spectral band replication: 24000, up to cutoff_hz
+    double cutoff_hz = 0.0;        // of the core under spectral band replication
 };
 
 inline std::string validate(const Settings& s) {
-    if (s.sample_rate != 48000 && s.sample_rate != 32000) {
+    if (s.sbr_core ? s.sample_rate != 24000 : s.sample_rate != 48000 && s.sample_rate != 32000) {
         return "the AAC encoder takes 48000 or 32000 samples per second";
     }
     if (s.channels < 1 || s.channels > 2) {
@@ -325,6 +333,7 @@ struct Analysed {
     std::array<detail::Channel, 2> channel;
     std::vector<bool> mid_side;
     unsigned channels = 2;
+    BitWriter extension;  // what follows the channel element: the SBR data, or nothing
 };
 
 class Encoder {
@@ -333,6 +342,9 @@ public:
         const double per_channel = static_cast<double>(settings.bitrate_kbps) / settings.channels;
         cutoff_hz_ = per_channel >= 80 ? 20000.0 : per_channel >= 64 ? 18000.0 : per_channel >= 48 ? 16000.0
                      : per_channel >= 32 ? 14000.0 : per_channel >= 24 ? 11000.0 : 8000.0;
+        if (settings.sbr_core) {
+            cutoff_hz_ = settings.cutoff_hz;
+        }
     }
 
     // Takes 960 samples per channel, interleaved, between -1 and +1, and returns the analysis of the frame that is due: a
@@ -397,6 +409,7 @@ public:
         w.put(0, 4);  // element_instance_tag
         if (a.channels == 1) {
             detail::write_channel(w, layout, detail::quantise_channel(a.channel[0], layout, factor), &info);
+            sbr::detail::append(w, a.extension);
             return w;
         }
         w.put(1, 1);  // common_window
@@ -414,6 +427,7 @@ public:
         for (unsigned c = 0; c < 2; ++c) {
             detail::write_channel(w, layout, detail::quantise_channel(a.channel[c], layout, factor), nullptr);
         }
+        sbr::detail::append(w, a.extension);
         return w;
     }
 
@@ -424,8 +438,9 @@ private:
         out.groups = out.short_windows ? 4 : 1;
         const double lines = out.short_windows ? kShortSamples : kFrameSamples;
         const double limit = std::min(cutoff_hz_ / (settings_.sample_rate / 2.0), 1.0) * lines;
-        const std::uint16_t* bands = out.short_windows ? kShortBands.data() : kLongBands.data();
-        const std::size_t count = out.short_windows ? kShortBands.size() - 1 : kLongBands.size() - 1;
+        const std::uint16_t* bands = band_limits(out.short_windows);
+        const std::size_t count = settings_.sbr_core ? (out.short_windows ? kShortBands24.size() : kLongBands24.size()) - 1
+                                                     : (out.short_windows ? kShortBands.size() : kLongBands.size()) - 1;
         while (out.max_sfb < count && bands[out.max_sfb] < limit) {
             ++out.max_sfb;
         }
@@ -441,7 +456,15 @@ private:
         return out;
     }
 
-    static std::vector<double> reorder(const std::vector<double>& x, const detail::Layout& layout) {
+    const std::uint16_t* band_limits(bool short_windows) const {
+        if (settings_.sbr_core) {
+            return short_windows ? kShortBands24.data() : kLongBands24.data();
+        }
+        return short_windows ? kShortBands.data() : kLongBands.data();
+    }
+
+    std::vector<double> reorder(const std::vector<double>& x, const detail::Layout& layout) const {
+        const std::uint16_t* limits = band_limits(true);
         if (!layout.short_windows) {
             return std::vector<double>(x.begin(), x.begin() + static_cast<std::ptrdiff_t>(layout.start.back()));
         }
@@ -450,7 +473,7 @@ private:
         for (std::size_t g = 0; g < layout.groups; ++g) {
             for (std::size_t sfb = 0; sfb < layout.max_sfb; ++sfb) {
                 for (std::size_t window = 2 * g; window < 2 * g + 2; ++window) {
-                    for (std::size_t line = kShortBands[sfb]; line < kShortBands[sfb + 1]; ++line) {
+                    for (std::size_t line = limits[sfb]; line < limits[sfb + 1]; ++line) {
                         out.push_back(x[window * kShortSamples + line]);
                     }
                 }
@@ -465,7 +488,7 @@ private:
         const std::size_t bands = layout.start.size() - 1;
         const std::size_t per_group = layout.max_sfb;
         const double lines = layout.short_windows ? kShortSamples : kFrameSamples;
-        const std::uint16_t* limits = layout.short_windows ? kShortBands.data() : kLongBands.data();
+        const std::uint16_t* limits = band_limits(layout.short_windows);
         std::vector<double> energy(bands, 0.0);
         std::vector<double> offset(bands, 0.0);
         std::vector<double> mask(bands, 0.0);
@@ -638,19 +661,32 @@ class SuperFrameEncoder {
 public:
     SuperFrameEncoder() = default;
 
-    std::string configure(unsigned sample_rate, bool stereo, unsigned bitrate_kbps) {
-        const Settings settings{sample_rate, stereo ? 2U : 1U, bitrate_kbps};
+    // `sbr` codes HE-AAC: the input stays at 48 kHz, the core runs at 24 kHz.
+    std::string configure(unsigned sample_rate, bool stereo, unsigned bitrate_kbps, bool sbr = false) {
+        Settings settings{sample_rate, stereo ? 2U : 1U, bitrate_kbps};
+        std::unique_ptr<sbr::Encoder> high;
+        if (sbr) {
+            if (sample_rate != 48000) {
+                return "SBR takes 48000 samples per second";
+            }
+            high = std::make_unique<sbr::Encoder>(settings.channels, bitrate_kbps);
+            settings.sample_rate = 24000;
+            settings.sbr_core = true;
+            settings.cutoff_hz = sbr::crossover_hz(high->header());
+        }
         std::string problem = validate(settings);
         if (!problem.empty()) {
             return problem;
         }
         params_ = dabplus::AudioParams{};
         params_.dac_48k = sample_rate == 48000;
-        params_.sbr = false;
+        params_.sbr = sbr;
         params_.stereo = stereo;
-        if (dabplus::au_payload_bytes(params_, bitrate_kbps) < 16U * dabplus::access_units(params_)) {
-            return "the bit rate is too low for AAC without SBR";
+        const std::size_t least = sbr ? 48U * settings.channels : 16U;
+        if (dabplus::au_payload_bytes(params_, bitrate_kbps) < least * dabplus::access_units(params_)) {
+            return sbr ? "the bit rate is too low for HE-AAC" : "the bit rate is too low for AAC without SBR";
         }
+        sbr_ = std::move(high);
         bitrate_ = bitrate_kbps;
         encoder_ = std::make_unique<Encoder>(settings);
         return std::string();
@@ -658,7 +694,7 @@ public:
 
     const dabplus::AudioParams& params() const { return params_; }
     // Samples per channel of one super frame (120 ms).
-    std::size_t samples() const { return kFrameSamples * dabplus::access_units(params_); }
+    std::size_t samples() const { return (params_.sbr ? sbr::kFrame : kFrameSamples) * dabplus::access_units(params_); }
 
     // `pcm` holds samples() frames, interleaved. `before` is empty or one entry per access unit (see code_units).
     std::string encode(const float* pcm, std::vector<std::vector<std::uint8_t>> before, std::vector<std::uint8_t>& out) {
@@ -668,11 +704,27 @@ public:
         const unsigned units = dabplus::access_units(params_);
         before.resize(units);
         std::vector<Analysed> frames;
+        const std::size_t channels = params_.stereo ? 2 : 1;
         for (unsigned i = 0; i < units; ++i) {
-            frames.push_back(encoder_->analyse(pcm + i * kFrameSamples * (params_.stereo ? 2 : 1)));
+            if (sbr_) {
+                std::array<float, 2 * sbr::kCoreFrame> core{};
+                BitWriter extension = sbr_->process(pcm + i * sbr::kFrame * channels, core.data());
+                frames.push_back(encoder_->analyse(core.data()));
+                frames.back().extension = std::move(extension);
+            } else {
+                frames.push_back(encoder_->analyse(pcm + i * kFrameSamples * channels));
+            }
+        }
+        std::vector<std::vector<std::uint8_t>> coded = code_units(frames, before, dabplus::au_payload_bytes(params_, bitrate_));
+        if (coded.empty() && sbr_) {
+            // The description of an odd high band did not fit: this super frame goes without it, the audio goes on.
+            for (Analysed& frame : frames) {
+                frame.extension = BitWriter{};
+            }
+            coded = code_units(frames, before, dabplus::au_payload_bytes(params_, bitrate_));
         }
         std::vector<AccessUnit> aus;
-        for (auto& bytes : code_units(frames, before, dabplus::au_payload_bytes(params_, bitrate_))) {
+        for (auto& bytes : coded) {
             aus.push_back({std::move(bytes)});
         }
         return dabplus::build_super_frame(params_, bitrate_, aus, out);
@@ -682,6 +734,7 @@ private:
     dabplus::AudioParams params_;
     unsigned bitrate_ = 0;
     std::unique_ptr<Encoder> encoder_;
+    std::unique_ptr<sbr::Encoder> sbr_;  // null without SBR
 };
 
 // The encoder behind the codec interface: one access unit of a constant size for each frame.

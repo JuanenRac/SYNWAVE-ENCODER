@@ -140,6 +140,27 @@ int test_aac(const std::filesystem::path& dir) {
         different += at > 0 && out.compare(at, 1920, out, 0, 1920) != 0 ? 1U : 0U;
     }
     CHECK(different >= 15);  // the audio is in there, not the silent super frame of the start
+    // SBR: off unless asked for, and only with the AAC encoder of the service.
+    CHECK(!c.sbr);
+    CHECK(!service::parse_config("source = silence\nsbr = on\n", c).empty());
+    CHECK(service::parse_config("source = aac\nsbr = on\nbitrate_kbps = 48\ndab_input = file:tone.raw\nsuperframe_file = he.dabp\n", c)
+              .empty());
+    CHECK(c.sbr);
+    service::Service he;
+    CHECK(he.open(c, dir.string()).empty());
+    for (int i = 0; i < 100; ++i) {
+        he.tick(i * 24);
+    }
+    const std::string high = load(dir / "he.dabp");
+    CHECK(high.size() == 100U * 144U);
+    for (std::size_t at = 0; at < high.size(); at += 720) {
+        dabplus::SuperFrame frame;
+        CHECK(dabplus::read_super_frame(Bytes(high.begin() + static_cast<std::ptrdiff_t>(at),
+                                              high.begin() + static_cast<std::ptrdiff_t>(at + 720)),
+                                        48, frame)
+                  .empty());
+        CHECK(frame.params.sbr && frame.aus.size() == 3);
+    }
     CHECK(service::parse_config("source = aac\nbitrate_kbps = 8\ndab_input = file:tone.raw\n", c).empty());
     service::Service low;
     CHECK(!low.open(c, dir.string()).empty());

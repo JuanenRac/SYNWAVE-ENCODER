@@ -59,6 +59,7 @@ struct Config {
     Source source = Source::Silence;
     unsigned bitrate_kbps = 64;
     bool stereo = true;
+    bool sbr = false;  // source = aac: HE-AAC, off unless asked for
     unsigned subchannel_id = 1;
     std::string external_file;  // settings of the external encoder
     std::string pad_file;       // dynamic label and DL Plus (docs/examples/pad.conf); read again when it changes
@@ -106,6 +107,8 @@ inline std::string parse_config(std::string_view source, Config& config) {
             c.bitrate_kbps = static_cast<unsigned>(whole);
         } else if (key == "stereo") {
             ok = text::to_bool(value, c.stereo);
+        } else if (key == "sbr") {
+            ok = text::to_bool(value, c.sbr);
         } else if (key == "subchannel_id") {
             ok = text::to_unsigned(value, 10, 63UL, whole);
             c.subchannel_id = static_cast<unsigned>(whole);
@@ -180,6 +183,9 @@ inline std::string parse_config(std::string_view source, Config& config) {
     if (dab_input && c.source != Source::External && c.source != Source::Aac) {
         return "dab_input needs source = external or source = aac";
     }
+    if (c.sbr && c.source != Source::Aac) {
+        return "sbr needs source = aac";
+    }
     if (c.source == Source::Aac && !dab_input) {
         return "source = aac needs dab_input";
     }
@@ -245,7 +251,7 @@ public:
         directory_ = directory;
         const std::uint64_t limit = static_cast<std::uint64_t>(config.file_max_mb) << 20;
         params_ = dabplus::AudioParams{};
-        params_.sbr = false;
+        params_.sbr = config.sbr;
         params_.stereo = config.stereo;
         if (!config.superframe_file.empty() && !superframes_.open(path(config.superframe_file), limit)) {
             return "cannot write " + config.superframe_file;
@@ -277,7 +283,7 @@ public:
         }
 #ifndef SYNWAVE_NO_AAC_ENCODER
         if (config.source == Source::Aac) {
-            const std::string problem = own_.configure(48000, config.stereo, config.bitrate_kbps);
+            const std::string problem = own_.configure(48000, config.stereo, config.bitrate_kbps, config.sbr);
             if (!problem.empty()) {
                 return "source = aac: " + problem;
             }
