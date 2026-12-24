@@ -18,6 +18,8 @@ host test. An encoder that sends its output as EDI can instead reach the multipl
 | Part | File | Checked by | Not checked |
 |---|---|---|---|
 | DAB+ audio super frame: header, Fire code, AU CRC, RS(120, 110), 8 to 192 kbit/s | `dabplus_superframe.hpp` | Known answers, polynomial checks, round trip, damaged input | No receiver or decoder outside this repository |
+| Super frames from opaque access units | `dab_test_units.hpp` | Round trip, damaged input, the chain workflow of SYNWAVE-TOOLS | No AAC access unit of a real encoder |
+| Layer II frame layer: header, frame sizes | `dab_mp2.hpp` | Known headers, every allowed combination | No audio, no CRC, no bit allocation; no receiver |
 | Dynamic label and DL Plus in X-PAD | `dab_pad.hpp` | Known answer, read back as a receiver would | No receiver |
 | MOT slideshow (header mode) | `mot.hpp` | Known answer of the header group, read back | No receiver; the multiplex must signal it |
 | External DAB+ encoder input | `external_encoder.hpp` | A stand-in process | No real encoder |
@@ -27,6 +29,24 @@ host test. An encoder that sends its output as EDI can instead reach the multipl
 
 The test vectors are in the host tests (`tests/test_dabplus_superframe.cpp`, `tests/test_dab_pad.cpp`, `tests/test_mot.cpp`,
 `tests/test_aac_stages.cpp`).
+
+## Files of one sub-channel
+
+`synwave-dabframes` makes and checks the files that SYNWAVE-MUX reads with `input.N = file:...`. It codes no audio: access
+units are opaque bytes (a length of two bytes, high byte first, before each one).
+
+```sh
+build/synwave-dabframes test-units --bitrate 64 --superframes 50 --out units.bin
+build/synwave-dabframes pack --bitrate 64 --in units.bin --out programme.dabp
+build/synwave-dabframes check --bitrate 64 --in programme.dabp --out again.bin
+build/synwave-dabframes mp2-test --bitrate 48 --mono --frames 250 --out test.mp2
+build/synwave-dabframes mp2-check --bitrate 48 --in test.mp2
+```
+
+Classic DAB audio is MPEG audio Layer II. Its audio coding is not here: the bit allocation, scale factor and window tables
+are those of ISO/IEC 11172-3 and 13818-3. The frames of an external Layer II encoder can be checked (header and size) and
+given to the multiplexer as they are. Their CRCs are not checked, PAD is not inserted into them, and at 24 kHz nothing
+aligns the two halves of a frame with the frame counter of the multiplex.
 
 ## An encoder of our own: what is missing
 
