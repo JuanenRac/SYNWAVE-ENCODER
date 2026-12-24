@@ -32,7 +32,7 @@ GPL-3.0-or-later - see LICENSE
 
 ---
 
-**Estado real:** Este repositório é um esqueleto. Não há nada implementado além do indicado abaixo e nada foi executado em hardware real SYNWAVE.
+**Estado real:** Este repositório está numa fase inicial. Só está implementado o indicado abaixo e nada foi executado em hardware real SYNWAVE.
 
 ---
 
@@ -41,7 +41,7 @@ GPL-3.0-or-later - see LICENSE
 | | |
 |---|---|
 | Versão | `0.0.3` |
-| Maturidade | Esqueleto |
+| Maturidade | Fase inicial |
 | Tecnologia | C++20 |
 | Destino | Linux no módulo de computação |
 | Licença | GPL-3.0-or-later |
@@ -113,7 +113,7 @@ Todas as definições vêm de textos de configuração, veja `docs/examples/`. T
 
 | Item | Estado |
 |---|---|
-| Esqueleto, testes e CI | 🟡 |
+| Estrutura, testes e CI | 🟡 |
 | Funcionalidades | 🟡 |
 | Validação em hardware real | 🔴 |
 
