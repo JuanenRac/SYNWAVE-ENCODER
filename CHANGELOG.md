@@ -25,6 +25,7 @@ All notable changes to this project are documented here.
 ### Changed
 
 - Codec page: the two ways of connecting an external DAB+ encoder (super frames on standard output to `synwave-encoderd`, EDI to the multiplexer), the licences to check, and what the codec interface does not do yet. No audio codec is included.
+- README (eight languages) and architecture page: they no longer say that no audio codec is included or that the label was never read back.
 
 ## [0.0.4] - DAB+ super frames and programme data
 

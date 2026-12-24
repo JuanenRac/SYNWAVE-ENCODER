@@ -77,7 +77,7 @@ Nur FM, ein Träger, kein Leistungsverstärker. Die Arbeit beginnt gleichzeitig 
 - `CodecCatalog`: erzeugt einen konfigurierten Codec per Name aus den darin registrierten Fabriken. Der Name `none` (Standard) erzeugt nichts.
 - `parse_codec_selection()`: liest Codec-Namen, `allow_test_codecs` und die `CodecConfig`-Werte aus einem Konfigurationstext; siehe `docs/examples/codec.conf`. Alle Werte stehen in der Datei, keiner im Code.
 
-Ein Plug-in implementiert `Codec`, registriert eine Fabrik im Katalog und wird mit `codec = <Name>` gewählt. Nichts davon ist mit einem echten Codec oder auf SYNWAVE-Hardware gelaufen.
+Ein Plug-in implementiert `Codec`, registriert eine Fabrik im Katalog und wird mit `codec = <Name>` gewählt. Der AAC-Encoder dieses Repositorys steht auch als solches Plug-in bereit, mit Tests am PC erprobt; nichts davon ist auf SYNWAVE-Hardware gelaufen.
 
 ### Multiband-Audioprozessor für FM
 
@@ -85,7 +85,7 @@ Ein Plug-in implementiert `Codec`, registriert eine Fabrik im Katalog und wird m
 
 ### DAB+-Audio-Superframe
 
-`include/synwave/dabplus_superframe.hpp` verpackt die Access Units von 120 ms Audio in den Superframe nach ETSI TS 102 563: den Kopf (Audioparameter, Positionen der Access Units und Fire-Code), jede Access Unit mit ihrer CRC und die Reed-Solomon-Prüfbytes RS(120, 110) mit virtueller Verschachtelung, 120 Bytes je 8 kbit/s des Subkanals. Die Access Units müssen zusammen `au_payload_bytes()` ergeben, ein Codec-Plug-in muss sie also passend bemessen. `read_super_frame` prüft und entpackt, korrigiert aber keine Fehler. Der Aufbau übernimmt die Access Units unverändert, programmbegleitende Daten müssen also schon darin stehen. Nicht mit einem echten Codec oder Empfänger erprobt.
+`include/synwave/dabplus_superframe.hpp` verpackt die Access Units von 120 ms Audio in den Superframe nach ETSI TS 102 563: den Kopf (Audioparameter, Positionen der Access Units und Fire-Code), jede Access Unit mit ihrer CRC und die Reed-Solomon-Prüfbytes RS(120, 110) mit virtueller Verschachtelung, 120 Bytes je 8 kbit/s des Subkanals. Die Access Units müssen zusammen `au_payload_bytes()` ergeben, ein Codec-Plug-in muss sie also passend bemessen. `read_super_frame` prüft und entpackt, korrigiert aber keine Fehler. Der Aufbau übernimmt die Access Units unverändert, programmbegleitende Daten müssen also schon darin stehen. Mit dem AAC-Encoder dieses Repositorys hat der Software-Empfänger dablin es in der CI decodiert; nicht mit einem Funkempfänger erprobt.
 
 ### Programmbegleitende Daten: dynamisches Label und DL Plus
 
@@ -96,7 +96,7 @@ Ein Plug-in implementiert `Codec`, registriert eine Fabrik im Katalog und wird m
 - `data_stream_element` verpackt ein PAD-Feld als erstes Element einer DAB+-Access-Unit (ETSI TS 102 563, Abschnitt 5.4). Das Codec-Plug-in muss dafür Platz lassen, und das PAD einer Access Unit gehört zum Audio der nächsten.
 - Einstellungen und Label kommen aus einem Text, siehe `docs/examples/pad.conf`.
 
-Nicht umgesetzt: mehr als ein Datenunterfeld je Feld, die Umsetzung anderer Zeichen nach EBU Latin und die Signalisierung der Anwendung im FIC, die zum Multiplexer gehört. Nicht mit einem Empfänger oder externen Analysator erprobt.
+Nicht umgesetzt: mehr als ein Datenunterfeld je Feld und die Signalisierung der Anwendung im FIC, die zum Multiplexer gehört. Der Text wurde in der CI mit dem Software-Empfänger von SYNWAVE-TOOLS zurückgelesen, nicht mit einem Funkempfänger.
 
 ### Audioeingänge, EDI und Programmdaten
 
@@ -111,9 +111,9 @@ Nicht umgesetzt: mehr als ein Datenunterfeld je Feld, die Umsetzung anderer Zeic
 - Ein eigener AAC-LC-Encoder codiert Audio für DAB+ (`source = aac` im Dienst, mit 48 kHz). AAC LC ist für etwa 96 kbit/s und mehr in Stereo gedacht, HE-AAC (SBR, ab Werk aus) für etwa 32 bis 80 kbit/s; parametrisches Stereo fehlt; geprüft wurde er mit Software-Decodern, nicht nach Gehör oder mit einem Empfänger. AAC kann eine Patentlizenz erfordern (`docs/CODEC_STAGES.md`).
 - Ein Dienst betreibt beide Wege: DAB+-Superframes mit stummem Audio oder aus einem vom Benutzer gewählten externen Encoder, mit Dynamic Label und Slideshow, in eine Datei oder als EDI über TCP.
 - `synwave-dabframes` packt eine Datei mit Access Units, als undurchsichtige Bytes behandelt, in DAB+-Superframes für SYNWAVE-MUX und prüft sie; außerdem gibt es eine Rahmenschicht für klassisches DAB-Audio (MPEG Layer II). Keines codiert Audio. Es kann außerdem das dynamische Label und die MOT-Diashow in diese Superframes einsetzen (nicht mit einem Empfänger erprobt).
+- Live-Eingänge (ALSA- und USB-Soundkarten, AES67 und RTP) mit Ausgleich der Taktabweichung, Pegeln und Stilleerkennung; EDI-Ausgabe über TCP und UDP; in der CI mit anderen Programmen über die Loopback-Adresse geprüft, nicht mit echten Geräten.
 
 Alle Einstellungen kommen aus Konfigurationstexten, siehe `docs/examples/`. Alles läuft auf einem Host mit synthetischen Daten; auf SYNWAVE-Hardware ist noch nichts gelaufen.
-- Live-Eingänge (ALSA- und USB-Soundkarten, AES67 und RTP) mit Ausgleich der Taktabweichung, Pegeln und Stilleerkennung; EDI-Ausgabe über TCP und UDP; in der CI mit anderen Programmen über die Loopback-Adresse geprüft, nicht mit echten Geräten.
 
 ## 📊 Projektstatus
 

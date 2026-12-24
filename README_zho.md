@@ -77,7 +77,7 @@ SYNWAVE 是一个数字 FM（87-108 MHz）与 DAB（174-230 MHz）发射机/激�
 - `CodecCatalog`：按名称，从其中注册的工厂创建已配置的编解码器。名称 `none`（默认）不创建任何东西。
 - `parse_codec_selection()`：从配置文本读取编解码器名称、`allow_test_codecs` 和 `CodecConfig` 的值，见 `docs/examples/codec.conf`。所有值都在文件中，代码里没有。
 
-插件实现 `Codec`，在目录中注册一个工厂，并通过 `codec = <名称>` 选择。以上内容尚未在真实编解码器或 SYNWAVE 硬件上运行过。
+插件实现 `Codec`，在目录中注册一个工厂，并通过 `codec = <名称>` 选择。本仓库的 AAC 编码器也以这种插件形式提供，已在 PC 上测试；以上内容尚未在 SYNWAVE 硬件上运行过。
 
 ### FM 多段音频处理器
 
@@ -85,7 +85,7 @@ SYNWAVE 是一个数字 FM（87-108 MHz）与 DAB（174-230 MHz）发射机/激�
 
 ### DAB+ 音频超帧
 
-`include/synwave/dabplus_superframe.hpp` 将 120 ms 音频的访问单元封装为 ETSI TS 102 563 的超帧：帧头（音频参数、访问单元位置和 Fire 码）、带 CRC 的各访问单元，以及采用虚拟交织的 Reed-Solomon RS(120, 110) 校验字节（子信道每 8 kbit/s 对应 120 字节）。访问单元总长必须等于 `au_payload_bytes()`，因此编解码器插件需要据此确定大小。`read_super_frame` 负责检查和解包，不做纠错。构建器按原样接收访问单元，因此节目相关数据必须事先放在其中。尚未用真实的编解码器或接收机试过。
+`include/synwave/dabplus_superframe.hpp` 将 120 ms 音频的访问单元封装为 ETSI TS 102 563 的超帧：帧头（音频参数、访问单元位置和 Fire 码）、带 CRC 的各访问单元，以及采用虚拟交织的 Reed-Solomon RS(120, 110) 校验字节（子信道每 8 kbit/s 对应 120 字节）。访问单元总长必须等于 `au_payload_bytes()`，因此编解码器插件需要据此确定大小。`read_super_frame` 负责检查和解包，不做纠错。构建器按原样接收访问单元，因此节目相关数据必须事先放在其中。使用本仓库的 AAC 编码器时，CI 中的软件接收机 dablin 已能解码；尚未用无线电接收机试过。
 
 ### 节目相关数据：动态标签与 DL Plus
 
@@ -96,7 +96,7 @@ SYNWAVE 是一个数字 FM（87-108 MHz）与 DAB（174-230 MHz）发射机/激�
 - `data_stream_element` 将 PAD 字段封装为 DAB+ 访问单元的第一个元素（ETSI TS 102 563 的 5.4 条）。编解码器插件需要为它留出空间，一个访问单元的 PAD 属于下一个访问单元的音频。
 - 设置和标签来自文本，见 `docs/examples/pad.conf`。
 
-尚未实现：每个字段多于一个数据子字段、其他字符到 EBU Latin 的转换，以及在 FIC 中通告该应用（这属于复用器）。尚未用接收机或外部分析仪试过。
+尚未实现：每个字段多于一个数据子字段，以及在 FIC 中通告该应用（这属于复用器）。该文字已在 CI 中由 SYNWAVE-TOOLS 的软件接收机读回，尚未用无线电接收机试过。
 
 ### 音频输入、EDI 与节目数据
 
@@ -111,9 +111,9 @@ SYNWAVE 是一个数字 FM（87-108 MHz）与 DAB（174-230 MHz）发射机/激�
 - 自研的 AAC LC 编码器为 DAB+ 编码音频（服务中使用 `source = aac`，48 kHz）。AAC LC 适用于立体声约 96 kbit/s 及以上，HE-AAC（SBR，默认关闭）适用于约 32 至 80 kbit/s；尚无参数立体声；仅用软件解码器验证过，未经试听或接收机验证。AAC 可能需要专利许可（`docs/CODEC_STAGES.md`）。
 - 一个服务程序运行两条通路：DAB+ 超帧（静音或来自用户选择的外部编码器），带动态标签和幻灯片，输出到文件或经 TCP 发送 EDI。
 - `synwave-dabframes` 把访问单元文件当作不透明字节打包成供 SYNWAVE-MUX 使用的 DAB+ 超帧并进行检查；另有传统 DAB 音频（MPEG Layer II）的帧层。两者都不编码音频。它还可以把动态标签和 MOT 幻灯片放入这些超帧（尚未用接收机验证）。
+- 实时输入（ALSA 与 USB 声卡、AES67、RTP）带时钟漂移补偿、电平与静音检测；通过 TCP 和 UDP 输出 EDI；已在 CI 中经回环地址用其他程序验证，未用真实设备验证。
 
 所有设置都来自配置文本，见 `docs/examples/`。一切都在主机上用合成数据运行；尚未在 SYNWAVE 硬件上运行过任何内容。
-- 实时输入（ALSA 与 USB 声卡、AES67、RTP）带时钟漂移补偿、电平与静音检测；通过 TCP 和 UDP 输出 EDI；已在 CI 中经回环地址用其他程序验证，未用真实设备验证。
 
 ## 📊 项目状态
 
