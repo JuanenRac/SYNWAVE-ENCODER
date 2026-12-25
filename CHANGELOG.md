@@ -4,6 +4,9 @@ All notable changes to this project are documented here.
 
 ## [Unreleased]
 
+- Performance: the DAB+ encoder takes a fraction of the processor time it took, with the same output, byte for byte, in the six configurations compared on x86-64 (from 4.4 to 55 times real time for HE-AAC at 48 kbit/s on a desktop core, from 3.5 to 20 for AAC LC at 128 kbit/s). The inner loops are vectorised (NEON on 64 bit ARM, SSE2 and, on x86-64 Linux with GCC, AVX2 picked at start), the noise search counts bits without writing them and keeps what it has measured, the transforms allocate nothing, and the fixed tables are worked out once for all encoders of a program.
+- Build: the codec targets are compiled with `-O3`, also in a Release build, where `-O2` used to take its place.
+- CI: the ARM64 job reports how many times faster than real time one encoder runs in each mode.
 - CI: the CodeQL actions are updated to their current revision.
 
 ## [0.0.6] - HE-AAC v2, Layer II, channel modes and a better psychoacoustic model

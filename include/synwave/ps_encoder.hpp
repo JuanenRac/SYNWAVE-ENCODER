@@ -13,6 +13,7 @@
 #include <vector>
 
 #include "synwave/aac_stages.hpp"
+#include "synwave/kernels.hpp"
 #include "synwave/ps_tables.hpp"
 #include "synwave/sbr_encoder.hpp"
 
@@ -121,6 +122,30 @@ public:
 private:
     static constexpr std::size_t kSpectrum = sbr::kFrame;  // of the two lowest bands: 25 Hz a bin
 
+    static constexpr std::size_t kBins = 16;  // fifteen of them used
+
+    // The turning factors of the low bins, made once: all encoders of a program share them.
+    struct Spectrum {
+        std::vector<std::array<double, kBins>> re = std::vector<std::array<double, kBins>>(kSpectrum);
+        std::vector<std::array<double, kBins>> im = std::vector<std::array<double, kBins>>(kSpectrum);
+        Spectrum() {
+            for (std::size_t bin = 1; bin <= 15; ++bin) {
+                const std::complex<double> turn = std::polar(1.0, -2.0 * sbr::kPiSbr * static_cast<double>(bin) / kSpectrum);
+                std::complex<double> at = 1.0;
+                for (std::size_t n = 0; n < kSpectrum; ++n) {
+                    re[n][bin - 1] = at.real();
+                    im[n][bin - 1] = at.imag();
+                    at *= turn;
+                }
+            }
+        }
+    };
+
+    static const Spectrum& low_spectrum() {
+        static const Spectrum all;
+        return all;
+    }
+
     struct Sums {
         double left = 0.0;
         double right = 0.0;
@@ -129,25 +154,28 @@ private:
         void add(const std::complex<double>& l, const std::complex<double>& r) {
             left += std::norm(l);
             right += std::norm(r);
-            cross += std::real(l * std::conj(r));
+            cross += l.real() * r.real() + l.imag() * r.imag();
         }
     };
 
-    Parameters analyse() const {
+    SYNWAVE_VECTOR Parameters analyse() const {
         std::array<Sums, kParameterBands> bands{};
         // The two lowest parameter bands lie inside one subband of the bank: they are read from a spectrum of the frame.
         const std::size_t end = history_[0].size() - sbr::kAnalysisLag;
         const std::size_t first = end - kSpectrum;
-        for (std::size_t bin = 1; bin <= 15; ++bin) {  // 25 to 375 Hz
-            const std::complex<double> turn = std::polar(1.0, -2.0 * sbr::kPiSbr * static_cast<double>(bin) / kSpectrum);
-            std::complex<double> at = 1.0;
-            std::array<std::complex<double>, 2> x{};
-            for (std::size_t n = 0; n < kSpectrum; ++n) {
-                x[0] += at * (window_[n] * history_[0][first + n]);
-                x[1] += at * (window_[n] * history_[1][first + n]);
-                at *= turn;
-            }
-            bands[bin <= 7 ? 0 : 1].add(x[0], x[1]);
+        // All fifteen bins (25 to 375 Hz) side by side, sample after sample.
+        const Spectrum& spectrum = low_spectrum();
+        std::array<std::array<double, kBins>, 4> x{};  // left re, left im, right re, right im
+        for (std::size_t n = 0; n < kSpectrum; ++n) {
+            const double l = window_[n] * history_[0][first + n];
+            const double r = window_[n] * history_[1][first + n];
+            kernels::add_scaled(x[0].data(), spectrum.re[n].data(), l, kBins);
+            kernels::add_scaled(x[1].data(), spectrum.im[n].data(), l, kBins);
+            kernels::add_scaled(x[2].data(), spectrum.re[n].data(), r, kBins);
+            kernels::add_scaled(x[3].data(), spectrum.im[n].data(), r, kBins);
+        }
+        for (std::size_t bin = 1; bin <= 15; ++bin) {
+            bands[bin <= 7 ? 0 : 1].add({x[0][bin - 1], x[1][bin - 1]}, {x[2][bin - 1], x[3][bin - 1]});
         }
         // The others from the subbands of 375 Hz that SBR uses, over the columns of the same frame.
         constexpr std::array<unsigned, 9> limits = {1, 2, 3, 5, 7, 9, 14, 23, 64};

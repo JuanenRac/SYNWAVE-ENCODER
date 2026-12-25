@@ -24,14 +24,16 @@ namespace synwave::encoder::aac {
 class BitWriter {
 public:
     void put(unsigned value, unsigned bits) {
-        while (bits-- > 0) {
+        while (bits > 0) {  // as many bits at a time as the last byte has room for
             if (used_ % 8 == 0) {
                 bytes_.push_back(0);
             }
-            if (((value >> bits) & 1U) != 0) {
-                bytes_.back() = static_cast<std::uint8_t>(bytes_.back() | (0x80U >> (used_ % 8)));
-            }
-            ++used_;
+            const unsigned room = 8U - static_cast<unsigned>(used_ % 8);
+            const unsigned take = bits < room ? bits : room;
+            bits -= take;
+            const unsigned part = (value >> bits) & ((1U << take) - 1U);
+            bytes_.back() = static_cast<std::uint8_t>(bytes_.back() | (part << (room - take)));
+            used_ += take;
         }
     }
     std::size_t bits() const { return used_; }
