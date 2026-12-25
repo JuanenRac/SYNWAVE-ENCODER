@@ -74,6 +74,7 @@ struct Config {
     ChannelMode channel_mode = ChannelMode::Auto;  // docs/CODEC_STAGES.md has the support matrix
     unsigned dab_sample_rate = 48000;  // DAB+: 48000, or 32000 (the input stays at 48000 and is converted)
     bool psy_improved = true;          // source = aac: the second psychoacoustic model; psy_model = classic for the first
+    bool psy_tuned = false;            // psy_model = tuned (aac and mp2), off unless asked for
     unsigned mp2_sample_rate = 48000;  // source = mp2: 48000, or 24000 (frames of 48 ms)
     bool sbr = false;  // source = aac: HE-AAC, off unless asked for; always used at 48 kbit/s and below
     bool ps = false;   // source = aac with sbr: parametric stereo (HE-AAC v2), off unless asked for
@@ -165,7 +166,8 @@ inline std::string parse_config(std::string_view source, Config& config) {
             ok = found != names.end();
             c.channel_mode = static_cast<ChannelMode>(ok ? found - names.begin() : 0);
         } else if (key == "psy_model") {
-            ok = value == "improved" || value == "classic";
+            ok = value == "improved" || value == "classic" || value == "tuned";
+            c.psy_tuned = value == "tuned";
             c.psy_improved = value != "classic";
         } else if (key == "dab_sample_rate") {
             ok = text::to_unsigned(value, 10, 48000UL, whole) && (whole == 48000 || whole == 32000);
@@ -244,6 +246,11 @@ inline std::string parse_config(std::string_view source, Config& config) {
             ok = parse_sample_format(value, in->format.format);
         } else if (in != nullptr && option == "_downmix") {
             ok = text::to_bool(value, in->downmix);
+        } else if (in != nullptr && option == "_resample") {
+            ok = text::to_bool(value, in->resample);
+        } else if (in != nullptr && option == "_rate") {
+            ok = text::to_unsigned(value, 10, static_cast<unsigned long>(kHighestInputRate), whole) && whole >= kLowestInputRate;
+            in->rate = static_cast<unsigned>(whole);
         } else if (in != nullptr && option == "_channels") {
             ok = text::to_unsigned(value, 10, static_cast<unsigned long>(kMostChannels), whole) && whole >= 1;
             in->format.channels = static_cast<unsigned>(whole);
@@ -329,6 +336,12 @@ inline std::string parse_config(std::string_view source, Config& config) {
     for (const input::Settings* in : {&c.fm_input, &c.dab_input}) {
         if (in->spec.kind != input::Kind::None && in->spec.kind != input::Kind::Sdp && in->format.channels > 2 && !in->downmix) {
             return "an input of more than two channels needs its _downmix = on";
+        }
+        if (in->rate != 48000 && !in->resample) {
+            return "an input at another rate than 48000 Hz needs its _resample = on";
+        }
+        if (in->resample && in->spec.kind != input::Kind::None && in->spec.kind != input::Kind::File) {
+            return "only a file input can be converted from another rate";
         }
     }
     const bool fm_input = c.fm_input.spec.kind != input::Kind::None;
@@ -478,7 +491,8 @@ public:
 #ifndef SYNWAVE_NO_AAC_ENCODER
         if (config.source == Source::Aac) {
             const std::string problem = own_.configure(config.dab_sample_rate, config.stereo, config.bitrate_kbps, config.sbr, config.ps,
-                                                      config.channel_mode != ChannelMode::Stereo, config.psy_improved);
+                                                      config.channel_mode != ChannelMode::Stereo, config.psy_improved,
+                                                      config.psy_tuned);
             resampler_.reset();
             if (!problem.empty()) {
                 return "source = aac: " + problem;
@@ -486,7 +500,7 @@ public:
         }
 #endif
         if (config.source == Source::Mp2) {
-            const std::string problem = mp2_.configure(mp2_header(config));
+            const std::string problem = mp2_.configure(mp2_header(config), config.psy_tuned);
             if (!problem.empty()) {
                 return "source = mp2: " + problem;
             }

@@ -12,6 +12,7 @@
 #include <cstddef>
 #include <vector>
 
+#include "synwave/aac_filterbank.hpp"
 #include "synwave/aac_stages.hpp"
 #include "synwave/kernels.hpp"
 #include "synwave/ps_tables.hpp"
@@ -27,6 +28,7 @@ namespace synwave::encoder::ps {
 // covered by patents: see docs/CODEC_STAGES.md.
 
 constexpr std::size_t kParameterBands = 10;
+constexpr std::size_t kFineParameterBands = 20;
 constexpr unsigned kExtensionIdPs = 2;
 
 // The values that the two quantisers stand for: intensity difference in dB (left over right), and coherence.
@@ -34,8 +36,9 @@ constexpr std::array<double, 15> kIidSteps = {-25, -18, -14, -10, -7, -4, -2, 0,
 constexpr std::array<double, 8> kIccSteps = {1.0, 0.937, 0.84118, 0.60092, 0.36764, 0.0, -0.589, -1.0};
 
 struct Parameters {
-    std::array<int, kParameterBands> iid{};  // -7 to 7
-    std::array<int, kParameterBands> icc{};  // 0 to 7
+    std::size_t bands = kParameterBands;         // 10 or 20
+    std::array<int, kFineParameterBands> iid{};  // -7 to 7
+    std::array<int, kFineParameterBands> icc{};  // 0 to 7
 };
 
 template <std::size_t N>
@@ -54,22 +57,25 @@ inline aac::BitWriter data_of(const Parameters& p) {
     aac::BitWriter w;
     w.put(1, 1);  // enable_ps_header
     w.put(1, 1);  // enable_iid
-    w.put(0, 3);  // iid_mode: ten bands, coarse steps
-    w.put(1, 1);  // enable_icc
-    w.put(0, 3);  // icc_mode: ten bands, mixing procedure A
+    const unsigned mode = p.bands == kFineParameterBands ? 1U : 0U;
+    w.put(mode, 3);  // iid_mode: ten or twenty bands, coarse steps
+    w.put(1, 1);     // enable_icc
+    w.put(mode, 3);  // icc_mode: the same bands, mixing procedure A
     w.put(0, 1);  // enable_ext
     w.put(0, 1);  // frame_class: fixed borders
     w.put(1, 2);  // num_env_idx: one envelope
     w.put(0, 1);  // iid_dt: along frequency
     int previous = 0;
-    for (const int value : p.iid) {
+    for (std::size_t b = 0; b < p.bands; ++b) {
+        const int value = p.iid[b];
         const aac::tables::Code& code = tables::kIidCoarse[static_cast<std::size_t>(value - previous + 14)];
         w.put(code.bits, code.length);
         previous = value;
     }
     w.put(0, 1);  // icc_dt
     previous = 0;
-    for (const int value : p.icc) {
+    for (std::size_t b = 0; b < p.bands; ++b) {
+        const int value = p.icc[b];
         const aac::tables::Code& code = tables::kIcc[static_cast<std::size_t>(value - previous + 7)];
         w.put(code.bits, code.length);
         previous = value;
@@ -80,7 +86,10 @@ inline aac::BitWriter data_of(const Parameters& p) {
 // The analysis of the two sides and the down-mix, frame by frame.
 class Encoder {
 public:
-    Encoder() {
+    // `bands` is 10 or 20: the finer grid follows the image more closely and takes about twice the bits. `aligned` false: the
+    // plain mean of the two sides as the down-mix, raised to their power as a whole, and no delay.
+    explicit Encoder(std::size_t bands = kParameterBands, bool aligned = false)
+        : bands_(bands == kFineParameterBands ? kFineParameterBands : kParameterBands), aligned_(aligned) {
         for (std::size_t n = 0; n < kSpectrum; ++n) {
             window_[n] = 0.5 - 0.5 * std::cos(2.0 * sbr::kPiSbr * (static_cast<double>(n) + 0.5) / kSpectrum);
         }
@@ -89,9 +98,6 @@ public:
     // `pcm` holds sbr::kFrame frames of two channels, interleaved. `mono` receives sbr::kFrame samples, the down-mix; the
     // return value is the parameters of the frame that the decoder is about to play.
     Parameters process(const float* pcm, float* mono) {
-        double left = 0.0;
-        double right = 0.0;
-        double sum = 0.0;
         for (unsigned c = 0; c < 2; ++c) {
             std::copy(history_[c].begin() + static_cast<std::ptrdiff_t>(sbr::kFrame), history_[c].end(), history_[c].begin());
         }
@@ -102,9 +108,32 @@ public:
                 v[c] = std::isfinite(raw) ? std::clamp(raw, -1.0F, 1.0F) : 0.0F;
                 history_[c][history_[c].size() - sbr::kFrame + n] = v[c];
             }
-            left += static_cast<double>(v[0]) * v[0];
-            right += static_cast<double>(v[1]) * v[1];
-            const double m = 0.5 * (static_cast<double>(v[0]) + v[1]);
+        }
+        if (aligned_) {
+            downmix(mono);
+        } else {
+            plain_downmix(mono);
+        }
+        return analyse();
+    }
+
+    // How many samples later than its input the down-mix comes out.
+    static constexpr std::size_t kDelay = 512;
+
+private:
+    static constexpr std::size_t kBlock = 2 * kDelay;  // of the down-mix: half of it overlaps the next one
+
+    void plain_downmix(float* mono) {
+        double left = 0.0;
+        double right = 0.0;
+        double sum = 0.0;
+        const std::size_t first = history_[0].size() - sbr::kFrame;
+        for (std::size_t n = 0; n < sbr::kFrame; ++n) {
+            const float l = history_[0][first + n];
+            const float r = history_[1][first + n];
+            left += static_cast<double>(l) * l;
+            right += static_cast<double>(r) * r;
+            const double m = 0.5 * (static_cast<double>(l) + r);
             sum += m * m;
             mono[n] = static_cast<float>(m);
         }
@@ -116,20 +145,86 @@ public:
             mono[n] = static_cast<float>(std::clamp(g * mono[n], -1.0, 1.0));
         }
         gain_ = to;
-        return analyse();
     }
 
-private:
+    // The down-mix, block by block in the frequency domain: each bin gets the mean of the power of the two sides and the phase
+    // of their sum, helped by the louder side. Sides in opposite or shifted phase then keep their level, which the plain mean
+    // of the two loses (the decoder can only share out what the down-mix holds).
+    void downmix(float* mono) {
+        static const Block block;
+        std::array<std::array<double, kBlock>, 4> in;
+        std::array<std::array<double, kBlock>, 2> out;
+        std::size_t done = 0;
+        while (done < sbr::kFrame) {
+            // The newest samples of the frame fill the second half of the block.
+            const std::size_t take = std::min(kDelay - filled_, sbr::kFrame - done);
+            const std::size_t first = history_[0].size() - sbr::kFrame + done;
+            for (unsigned c = 0; c < 2; ++c) {
+                std::copy_n(history_[c].begin() + static_cast<std::ptrdiff_t>(first), take,
+                            pending_[c].begin() + static_cast<std::ptrdiff_t>(kDelay + filled_));
+            }
+            for (std::size_t n = 0; n < take; ++n) {
+                mono[done + n] = static_cast<float>(std::clamp(ready_[filled_ + n], -1.0, 1.0));
+            }
+            done += take;
+            filled_ += take;
+            if (filled_ < kDelay) {
+                break;
+            }
+            filled_ = 0;
+            // Left and right as the real and imaginary parts of one transform.
+            for (std::size_t n = 0; n < kBlock; ++n) {
+                in[0][n] = block.window[n] * pending_[0][n];
+                in[1][n] = block.window[n] * pending_[1][n];
+            }
+            block.fft(in[0].data(), in[1].data(), out[0].data(), out[1].data());
+            for (std::size_t k = 0; k <= kDelay; ++k) {
+                const std::size_t back = (kBlock - k) % kBlock;
+                const std::complex<double> l{0.5 * (out[0][k] + out[0][back]), 0.5 * (out[1][k] - out[1][back])};
+                const std::complex<double> r{0.5 * (out[1][k] + out[1][back]), -0.5 * (out[0][k] - out[0][back])};
+                const double power = 0.5 * (std::norm(l) + std::norm(r));
+                const std::complex<double> aim = l + r + 0.5 * (std::norm(r) > std::norm(l) ? r : l);
+                const double size = std::abs(aim);
+                const std::complex<double> m = size > 0.0 ? aim * (std::sqrt(power) / size) : std::complex<double>{};
+                // Conjugated, so that the same transform brings it back.
+                in[2][k] = m.real();
+                in[3][k] = -m.imag();
+                in[2][back] = m.real();
+                in[3][back] = m.imag();
+            }
+            in[3][0] = 0.0;
+            in[3][kDelay] = 0.0;
+            block.fft(in[2].data(), in[3].data(), out[0].data(), out[1].data());
+            for (std::size_t n = 0; n < kDelay; ++n) {
+                ready_[n] = tail_[n] + block.window[n] * out[0][n] / kBlock;
+                tail_[n] = block.window[kDelay + n] * out[0][kDelay + n] / kBlock;
+            }
+            for (unsigned c = 0; c < 2; ++c) {
+                std::copy_n(pending_[c].begin() + static_cast<std::ptrdiff_t>(kDelay), kDelay, pending_[c].begin());
+            }
+        }
+    }
+
+    struct Block {
+        std::array<double, kBlock> window{};  // the square root of a Hann window: applied twice, the halves add up to one
+        aac::detail::Fft fft{kBlock};
+        Block() {
+            for (std::size_t n = 0; n < kBlock; ++n) {
+                window[n] = std::sin(sbr::kPiSbr * (static_cast<double>(n) + 0.5) / kBlock);
+            }
+        }
+    };
+
     static constexpr std::size_t kSpectrum = sbr::kFrame;  // of the two lowest bands: 25 Hz a bin
 
-    static constexpr std::size_t kBins = 16;  // fifteen of them used
+    static constexpr std::size_t kBins = 48;  // forty five of them used
 
     // The turning factors of the low bins, made once: all encoders of a program share them.
     struct Spectrum {
         std::vector<std::array<double, kBins>> re = std::vector<std::array<double, kBins>>(kSpectrum);
         std::vector<std::array<double, kBins>> im = std::vector<std::array<double, kBins>>(kSpectrum);
         Spectrum() {
-            for (std::size_t bin = 1; bin <= 15; ++bin) {
+            for (std::size_t bin = 1; bin < kBins; ++bin) {
                 const std::complex<double> turn = std::polar(1.0, -2.0 * sbr::kPiSbr * static_cast<double>(bin) / kSpectrum);
                 std::complex<double> at = 1.0;
                 for (std::size_t n = 0; n < kSpectrum; ++n) {
@@ -159,11 +254,13 @@ private:
     };
 
     SYNWAVE_VECTOR Parameters analyse() const {
-        std::array<Sums, kParameterBands> bands{};
-        // The two lowest parameter bands lie inside one subband of the bank: they are read from a spectrum of the frame.
-        const std::size_t end = history_[0].size() - sbr::kAnalysisLag;
+        std::array<Sums, kFineParameterBands> fine{};
+        // The eight lowest of twenty bands lie inside the three lowest subbands of the bank: they are read from a spectrum of
+        // the frame, 25 Hz a bin.
+        // The down-mix is kDelay samples behind the input: what the decoder plays then is that much older here.
+        const std::size_t end = history_[0].size() - sbr::kAnalysisLag - (aligned_ ? kDelay : 0);
         const std::size_t first = end - kSpectrum;
-        // All fifteen bins (25 to 375 Hz) side by side, sample after sample.
+        // All bins up to 1125 Hz side by side, sample after sample.
         const Spectrum& spectrum = low_spectrum();
         std::array<std::array<double, kBins>, 4> x{};  // left re, left im, right re, right im
         for (std::size_t n = 0; n < kSpectrum; ++n) {
@@ -174,24 +271,43 @@ private:
             kernels::add_scaled(x[2].data(), spectrum.re[n].data(), r, kBins);
             kernels::add_scaled(x[3].data(), spectrum.im[n].data(), r, kBins);
         }
-        for (std::size_t bin = 1; bin <= 15; ++bin) {
-            bands[bin <= 7 ? 0 : 1].add({x[0][bin - 1], x[1][bin - 1]}, {x[2][bin - 1], x[3][bin - 1]});
+        constexpr std::array<std::size_t, 9> edges = {1, 4, 8, 11, 16, 23, 31, 38, 46};  // bins
+        // The plain analysis (not `aligned`) reads only the two lowest of ten bands here, and the next two from the bank.
+        for (std::size_t b = 0; b < (aligned_ ? 8U : 4U); ++b) {
+            for (std::size_t bin = edges[b]; bin < edges[b + 1]; ++bin) {
+                fine[b].add({x[0][bin - 1], x[1][bin - 1]}, {x[2][bin - 1], x[3][bin - 1]});
+            }
         }
         // The others from the subbands of 375 Hz that SBR uses, over the columns of the same frame.
-        constexpr std::array<unsigned, 9> limits = {1, 2, 3, 5, 7, 9, 14, 23, 64};
-        const std::size_t start = history_[0].size() - sbr::kFrame - sbr::kAnalysisLag - (sbr::kWindow / 2 - 32);
+        constexpr std::array<unsigned, 13> limits = {3, 4, 5, 6, 7, 8, 9, 11, 14, 18, 23, 35, 64};
+        const std::size_t start = end - sbr::kFrame - (sbr::kWindow / 2 - 32);
         for (std::size_t c = 0; c < sbr::kColumns; ++c) {
             const sbr::Analysis::Column l = bank_.column(history_[0].data() + start + 64 * c);
             const sbr::Analysis::Column r = bank_.column(history_[1].data() + start + 64 * c);
+            if (!aligned_) {
+                fine[4].add(l[1], r[1]);
+                fine[6].add(l[2], r[2]);
+            }
             for (std::size_t b = 0; b + 1 < limits.size(); ++b) {
                 for (unsigned k = limits[b]; k < limits[b + 1]; ++k) {
-                    bands[b + 2].add(l[k], r[k]);
+                    fine[b + 8].add(l[k], r[k]);
                 }
             }
         }
+        // Ten bands are the twenty taken in pairs.
+        if (bands_ == kParameterBands) {
+            for (std::size_t b = 0; b < kParameterBands; ++b) {
+                Sums pair = fine[2 * b];
+                pair.left += fine[2 * b + 1].left;
+                pair.right += fine[2 * b + 1].right;
+                pair.cross += fine[2 * b + 1].cross;
+                fine[b] = pair;
+            }
+        }
         Parameters out;
-        for (std::size_t b = 0; b < kParameterBands; ++b) {
-            const Sums& s = bands[b];
+        out.bands = bands_;
+        for (std::size_t b = 0; b < bands_; ++b) {
+            const Sums& s = fine[b];
             const double floor = 1e-12;
             out.iid[b] = nearest_step(10.0 * std::log10((s.left + floor) / (s.right + floor)), kIidSteps) - 7;
             const double together = std::sqrt(s.left * s.right);
@@ -201,9 +317,15 @@ private:
         return out;
     }
 
+    std::size_t bands_;
     sbr::Analysis bank_;
     std::array<double, kSpectrum> window_{};
-    std::array<std::array<float, sbr::kHistory + sbr::kFrame>, 2> history_{};
+    std::array<std::array<float, sbr::kHistory + sbr::kFrame + kDelay>, 2> history_{};
+    std::array<std::array<double, kBlock>, 2> pending_{};
+    std::array<double, kDelay> ready_{};
+    std::array<double, kDelay> tail_{};
+    std::size_t filled_ = 0;
+    bool aligned_;
     double gain_ = 1.0;
 };
 

@@ -14,6 +14,11 @@ higher frequencies, gives each band back the energy that coarse quantisation tak
 from 24 to under 32 kbit/s a channel, starts the SBR band lower. `classic` is the first model. Both were compared with
 `tools/compare_references.py` only: by figures, not by ear.
 
+`tuned` is a further model, **off unless asked for**, for AAC, HE-AAC, HE-AAC v2 and Layer II at 48 kHz. By the same
+measure it is closer to the source (the CHANGELOG has the figures); nobody has listened to it. With parametric stereo it
+gives each frequency bin of the down-mix the mean power of the two channels, so opposite phase does not cancel, describes
+twenty bands from 40 kbit/s and delays the down-mix by 512 samples.
+
 **AAC LC is the default** and wants higher bit rates than a usual DAB+ service: about 96 kbit/s or more for stereo. It
 accepts lower rates and narrows the audio bandwidth.
 
@@ -37,7 +42,7 @@ the sound is poor.
 
 In the service: `source = aac`, `bitrate_kbps`, `sbr` and `ps` (both `off` unless set) and `dab_input` (any input of the
 service, or `fm`).
-The service takes 48 kHz.
+The service takes 48 kHz; a file input at another rate is converted when its `_resample` is `on`.
 To build without the encoder: `cmake -DSYNWAVE_AAC_ENCODER=OFF`. Offline, from raw 16 bit PCM:
 
 ```sh
@@ -234,7 +239,8 @@ channel out.
   time grid for transients and coding along time.
 - HE-AAC v2: the phase parameters, the finer band grids and quantisers, more than one set of parameters a frame.
 - Layer II: tuning by listening.
-- AAC LC: temporal noise shaping, resampling of other input rates and tuning by listening.
+- AAC LC: temporal noise shaping and tuning by listening.
+- Live inputs (network, sound card, pipe) take 48 kHz only; the conversion of other rates is for files.
 
 ## Patents
 

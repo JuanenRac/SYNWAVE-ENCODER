@@ -449,7 +449,8 @@ struct ChannelData {
 // core, and describes the frame that the decoder is about to play.
 class ChannelAnalyser {
 public:
-    ChannelData analyse(const float* pcm, const Bands& bands, const Analysis& bank) {
+    // `tuned`: the estimates of the tuned model.
+    ChannelData analyse(const float* pcm, const Bands& bands, const Analysis& bank, bool tuned = false) {
         std::copy(history_.begin() + static_cast<std::ptrdiff_t>(kFrame), history_.end(), history_.begin());
         for (std::size_t n = 0; n < kFrame; ++n) {
             const float v = pcm[n];
@@ -462,11 +463,11 @@ public:
         for (std::size_t c = 0; c < kColumns; ++c) {
             x.push_back(bank.column(history_.data() + first + 64 * c));
         }
-        return describe(x, bands, bank);
+        return describe(x, bands, bank, tuned);
     }
 
 private:
-    static ChannelData describe(const std::vector<Analysis::Column>& x, const Bands& bands, const Analysis& bank) {
+    static ChannelData describe(const std::vector<Analysis::Column>& x, const Bands& bands, const Analysis& bank, bool tuned) {
         ChannelData out;
         // A transient: the high band of one quarter of the frame is far louder than that of the quarter before it.
         const std::array<std::size_t, 5> borders = {0, 8, 16, 24, kColumns};  // columns: slots 0, 4, 8, 12 and 15
@@ -481,7 +482,7 @@ private:
         }
         const double quiet = 1e-9 * static_cast<double>(bands.high.back() - bands.high.front());
         for (std::size_t q = 1; q < 4; ++q) {
-            if (quarter[q] > 6.0 * quarter[q - 1] + quiet) {
+            if (quarter[q] > (tuned ? 3.0 : 6.0) * quarter[q - 1] + quiet) {
                 out.envelopes = 4;
             }
         }
@@ -500,7 +501,8 @@ private:
                 }
                 energy /= static_cast<double>((to - from) * (limits[b + 1] - limits[b]));
                 const double value = 2.0 * std::log2(energy * bank.decoder_scale() / 64.0 + 1e-30);
-                values.push_back(std::clamp(static_cast<int>(std::floor(value + 0.5)), 0, 127));
+                // The tuned model rounds up: what a decoder gives back comes short of what is asked, by about that.
+                values.push_back(std::clamp(static_cast<int>(std::floor(value + (tuned ? 1.25 : 0.5))), 0, 127));
             }
             out.envelope.push_back(std::move(values));
         }
@@ -534,7 +536,7 @@ private:
             // The part of the energy that has to be added as noise, on top of what the copy already brings.
             const double part = std::clamp((target - source) / std::max(1.0 - source, 0.05), 0.02, 0.97);
             const double q = part / (1.0 - part);
-            floors.push_back(std::clamp(static_cast<int>(std::floor(6.0 - std::log2(q) + 0.5)), 0, 30));
+            floors.push_back(std::clamp(static_cast<int>(std::floor((tuned ? 7.0 : 6.0) - std::log2(q) + 0.5)), 0, 30));
             const double excess = target - source;
             out.inverse.push_back(excess > 0.6 ? 3U : excess > 0.4 ? 2U : excess > 0.2 ? 1U : 0U);
         }
@@ -652,9 +654,9 @@ inline aac::BitWriter fill_element(const Header& header, const std::vector<Chann
 // Everything of SBR for a stream: the down-mix to the core rate and the data of the high band, frame by frame.
 class Encoder {
 public:
-    Encoder(unsigned channels, unsigned bitrate_kbps, unsigned rate = 48000, bool improved = true)
+    Encoder(unsigned channels, unsigned bitrate_kbps, unsigned rate = 48000, bool improved = true, bool tuned = false)
         : channels_(channels), header_(header_for(channels, bitrate_kbps, rate, improved)), bands_(bands(header_, rate)), analysers_(channels),
-          down_(channels) {}
+          down_(channels), tuned_(tuned) {}
 
     const Header& header() const { return header_; }
 
@@ -668,7 +670,7 @@ public:
             for (std::size_t n = 0; n < kFrame; ++n) {
                 one[n] = pcm[n * channels_ + c];
             }
-            data.push_back(analysers_[c].analyse(one.data(), bands_, bank_));
+            data.push_back(analysers_[c].analyse(one.data(), bands_, bank_, tuned_));
             for (float& v : one) {
                 v = std::isfinite(v) ? std::clamp(v, -1.0F, 1.0F) : 0.0F;
             }
@@ -687,6 +689,7 @@ private:
     Analysis bank_;
     std::vector<ChannelAnalyser> analysers_;
     std::vector<Downsampler> down_;
+    bool tuned_;
 };
 
 }  // namespace synwave::encoder::sbr

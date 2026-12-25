@@ -228,7 +228,8 @@ private:
 
 // How much of the signal of each subband has to stand above the noise, in dB: the level of the subband against what its
 // neighbours and the threshold in quiet hide.
-inline std::array<double, kSubbands> signal_to_mask(const std::array<double, kSubbands>& peak, double width_hz) {
+// `tuned`: a steeper upward slope and more room under the signal.
+inline std::array<double, kSubbands> signal_to_mask(const std::array<double, kSubbands>& peak, double width_hz, bool tuned) {
     std::array<double, kSubbands> level{};
     std::array<double, kSubbands> bark{};
     for (std::size_t sb = 0; sb < kSubbands; ++sb) {
@@ -241,8 +242,8 @@ inline std::array<double, kSubbands> signal_to_mask(const std::array<double, kSu
         double power = 0.0;
         for (std::size_t other = 0; other < kSubbands; ++other) {
             const double distance = bark[sb] - bark[other];
-            const double down = distance >= 0 ? 15.0 * distance : -30.0 * distance;
-            power += std::pow(10.0, (level[other] - down - 14.0) / 10.0);
+            const double down = distance >= 0 ? (tuned ? 6.0 : 15.0) * distance : -30.0 * distance;
+            power += std::pow(10.0, (level[other] - down - (tuned ? 26.0 : 14.0)) / 10.0);
         }
         // The lowest threshold in quiet inside the subband.
         double quiet = 1e9;
@@ -302,12 +303,13 @@ inline unsigned select(std::array<unsigned, 3>& scf) {
 class Encoder {
 public:
     // An empty string on success.
-    std::string configure(const Header& h) {
+    std::string configure(const Header& h, bool tuned = false) {
         std::string problem = validate(h);
         if (!problem.empty()) {
             return problem;
         }
         header_ = h;
+        tuned_ = tuned && h.sample_rate_hz == 48000;  // not at 24 kHz: it loses tones there at 8 kbit/s
         channels_ = h.mode == Mode::SingleChannel ? 1 : 2;
         const unsigned each = h.bitrate_kbps / channels_;
         for (std::size_t sb = 0; sb < detail::kSubbands; ++sb) {
@@ -451,7 +453,7 @@ private:
                 select[c][sb] = detail::select(scf[c][sb]);
                 open[c][sb] = !table_[sb].steps.empty() && peak[sb] > 2e-5;
             }
-            needed[c] = detail::signal_to_mask(peak, header_.sample_rate_hz / 64.0);
+            needed[c] = detail::signal_to_mask(peak, header_.sample_rate_hz / 64.0, tuned_);
         }
         if (f.bound < detail::kSubbands) {
             join(f, scf);
@@ -627,6 +629,7 @@ private:
     }
 
     Header header_;
+    bool tuned_ = false;
     unsigned channels_ = 2;
     unsigned crc_words_ = 4;
     std::array<detail::Quantisers, detail::kSubbands> table_{};

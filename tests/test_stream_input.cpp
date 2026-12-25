@@ -117,6 +117,39 @@ int test_file_loop(const std::filesystem::path& dir) {
     return 0;
 }
 
+// A file at another rate is taken only when asked, and comes out at 48 kHz.
+int test_file_resample(const std::filesystem::path& dir) {
+    save(dir / "other.wav", wav(2, 44100, 4410, 16384));
+    input::Settings settings;
+    CHECK(input::parse_spec("file:other.wav", settings.spec));
+    input::Source refused;
+    CHECK(!refused.open(settings, dir.string(), false).empty());
+    settings.resample = true;
+    input::Source source;
+    CHECK(source.open(settings, dir.string(), false).empty());
+    std::vector<float> stereo;
+    CHECK(source.read(0, 4800, stereo) && stereo.size() == 9600);
+    CHECK(stereo[4800] > 0.49F && stereo[4800] < 0.51F && stereo[4801] > 0.49F && stereo[4801] < 0.51F);
+    // Raw PCM says its rate in the settings.
+    std::string raw;
+    for (int i = 0; i < 2 * 3200; ++i) {
+        put(raw, 8192, 2);
+    }
+    save(dir / "other.raw", raw);
+    settings.spec.target = "other.raw";
+    settings.rate = 32000;
+    input::Source headerless;
+    CHECK(headerless.open(settings, dir.string(), false).empty());
+    CHECK(headerless.read(0, 4800, stereo) && stereo[4800] > 0.24F && stereo[4800] < 0.26F);
+    service::Config c;
+    CHECK(service::parse_config("source = aac\ndab_input = file:a.raw\ndab_input_resample = on\ndab_input_rate = 44100\n", c).empty());
+    CHECK(c.dab_input.resample && c.dab_input.rate == 44100);
+    CHECK(!service::parse_config("source = aac\ndab_input = file:a.raw\ndab_input_rate = 44100\n", c).empty());
+    CHECK(!service::parse_config("source = aac\ndab_input = file:a.raw\ndab_input_resample = on\ndab_input_rate = 4000\n", c).empty());
+    CHECK(!service::parse_config("source = aac\ndab_input = rtp:5004\ndab_input_resample = on\n", c).empty());
+    return 0;
+}
+
 int test_rtp_order() {
     input::RtpReorder r;
     Bytes out;
@@ -394,6 +427,7 @@ int main() {
     int result = test_specs();
     result = result != 0 ? result : test_wav();
     result = result != 0 ? result : test_file_loop(dir);
+    result = result != 0 ? result : test_file_resample(dir);
     result = result != 0 ? result : test_rtp_order();
     result = result != 0 ? result : test_rtp_socket();
     result = result != 0 ? result : test_titles();
