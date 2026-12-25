@@ -88,7 +88,7 @@ class Encoder {
 public:
     // `bands` is 10 or 20: the finer grid follows the image more closely and takes about twice the bits. `aligned` false: the
     // plain mean of the two sides as the down-mix, raised to their power as a whole, and no delay.
-    explicit Encoder(std::size_t bands = kParameterBands, bool aligned = true)
+    explicit Encoder(std::size_t bands = kParameterBands, bool aligned = false)
         : bands_(bands == kFineParameterBands ? kFineParameterBands : kParameterBands), aligned_(aligned) {
         for (std::size_t n = 0; n < kSpectrum; ++n) {
             window_[n] = 0.5 - 0.5 * std::cos(2.0 * sbr::kPiSbr * (static_cast<double>(n) + 0.5) / kSpectrum);

@@ -240,6 +240,8 @@ int test_coded_paths(const std::filesystem::path& dir) {
     }
     CHECK(service::parse_config("source = aac\ndab_input = file:audio.raw\npsy_model = classic\n", c).empty() && !c.psy_improved);
     CHECK(!service::parse_config("source = aac\ndab_input = file:audio.raw\npsy_model = best\n", c).empty());
+    CHECK(service::parse_config("source = aac\ndab_input = file:audio.raw\n", c).empty() && c.psy_improved && !c.psy_tuned);
+    CHECK(service::parse_config("source = aac\ndab_input = file:audio.raw\npsy_model = tuned\n", c).empty() && c.psy_tuned);
     for (const auto& [mode, bits] : {std::pair<const char*, int>{"stereo", 0}, {"dual_mono", 2}, {"mono", 3}}) {
         CHECK(service::parse_config("source = mp2\nbitrate_kbps = 128\ndab_input = file:audio.raw\nsuperframe_file = m.mp2\n"
                                     "channel_mode = " + std::string(mode) + "\n",

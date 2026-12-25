@@ -4,7 +4,7 @@
 // GPL-3.0-or-later - see LICENSE
 // =============================================================================
 // Classic DAB audio frames (MPEG Layer II) from raw 48 kHz 16 bit PCM with SYNWAVE's own encoder, offline.
-//   synwave-mp2enc --bitrate 128 [--mode mono|stereo|joint_stereo|dual_mono] [--channels 2] [--rate 48000|24000] [--psy-model improved|classic]
+//   synwave-mp2enc --bitrate 128 [--mode mono|stereo|joint_stereo|dual_mono] [--channels 2] [--rate 48000|24000] [--psy-model improved|tuned]
 //                  --in pcm_s16le.raw --out programme.mp2
 // --channels is that of the input (1 to 8; more than two are mixed down); --mode that of the frames (without it mono input
 // gives mono and anything else stereo). With dual_mono the left and right of the input are two programmes.
@@ -36,7 +36,7 @@ int fail(const std::string& problem) {
 }  // namespace
 
 int main(int argc, char** argv) {
-    bool improved = true;
+    bool tuned = false;
     mp2::Header header{48000, 128, mp2::Mode::Stereo};
     unsigned channels = 2;
     unsigned input_rate = 48000;
@@ -47,8 +47,8 @@ int main(int argc, char** argv) {
         const std::string key = argv[i];
         const std::string value = argv[i + 1];
         const auto number = static_cast<unsigned>(std::strtoul(value.c_str(), nullptr, 10));
-        if (key == "--psy-model" && (value == "improved" || value == "classic")) {
-            improved = value == "improved";
+        if (key == "--psy-model" && (value == "improved" || value == "tuned")) {
+            tuned = value == "tuned";
         } else if (key == "--bitrate") {
             header.bitrate_kbps = number;
         } else if (key == "--rate") {
@@ -88,7 +88,7 @@ int main(int argc, char** argv) {
         return fail(mode == "parametric_stereo" ? "Layer II has no parametric stereo" : "unknown --mode " + mode);
     }
     mp2::Encoder encoder;
-    const std::string problem = encoder.configure(header, improved);
+    const std::string problem = encoder.configure(header, tuned);
     if (!problem.empty()) {
         return fail(problem);
     }

@@ -5,7 +5,7 @@
 // =============================================================================
 // DAB+ audio super frames from raw PCM with SYNWAVE's own AAC LC encoder, offline.
 //   synwave-aacenc --bitrate 128 [--rate 48000|32000] [--channels 2] [--mode M] [--sbr on [--ps on]] --in pcm_s16le.raw
-//                  [--psy-model improved|classic] [--out programme.dabp] [--loas units.loas]
+//                  [--psy-model improved|classic|tuned] [--out programme.dabp] [--loas units.loas]
 // --channels is that of the input (1 to 8; more than two are mixed down), --mode that of the programme: mono, stereo (the
 // sides apart), joint_stereo (sum and difference where cheaper; the default for two channels) or parametric_stereo. The
 // input samples are at the rate of --rate, or at that of --input-rate (8000 to 192000), from which they are converted.
@@ -80,6 +80,7 @@ int main(int argc, char** argv) {
     bool sbr = false;
     bool ps = false;
     bool improved = true;
+    bool tuned = false;
     for (int i = 1; i + 1 < argc; i += 2) {
         const std::string key = argv[i];
         const std::string value = argv[i + 1];
@@ -99,8 +100,9 @@ int main(int argc, char** argv) {
             sbr = value == "on";
         } else if (key == "--ps" && (value == "on" || value == "off")) {
             ps = value == "on";
-        } else if (key == "--psy-model" && (value == "improved" || value == "classic")) {
-            improved = value == "improved";
+        } else if (key == "--psy-model" && (value == "improved" || value == "classic" || value == "tuned")) {
+            improved = value != "classic";
+            tuned = value == "tuned";
         } else if (key == "--mode") {
             mode = value;
         } else if (key == "--in") {
@@ -148,7 +150,7 @@ int main(int argc, char** argv) {
         return fail("--loas is for AAC LC only");
     }
     enc::aac::SuperFrameEncoder encoder;
-    const std::string problem = encoder.configure(rate, stereo, bitrate, sbr, ps, mid_side, improved);
+    const std::string problem = encoder.configure(rate, stereo, bitrate, sbr, ps, mid_side, improved, tuned);
     if (!problem.empty()) {
         return fail(problem);
     }

@@ -536,6 +536,7 @@ struct Settings {
     double cutoff_hz = 0.0;        // of the core under spectral band replication
     bool mid_side = true;          // sum and difference coding of two channels where it is cheaper
     bool improved = true;          // the second psychoacoustic model; false: the first one, as before
+    bool tuned = false;            // on top of the second one, not judged by listening: off unless asked for
 };
 
 inline std::string validate(const Settings& s) {
@@ -760,14 +761,14 @@ private:
             for (std::size_t other = 0; other < per_group; ++other) {
                 const double distance = z[sfb] - z[other];
                 // How fast the masking falls towards higher and towards lower frequencies, in dB a Bark.
-                const double up = settings_.improved ? 5.0 : 15.0;
+                const double up = settings_.tuned ? 5.0 : settings_.improved ? 6.0 : 15.0;
                 const double db = distance >= 0 ? up * distance : -30.0 * distance;
                 out.weight[sfb * per_group + other] = std::pow(10.0, -db / 10.0);
             }
             // A full scale sine has an energy near 1e15 in these coefficients and stands for 96 dB.
             const double line_count = static_cast<double>(layout.start[sfb + 1] - layout.start[sfb]) / windows;
-            // The second model takes the listening level higher: its threshold in quiet lies 15 dB lower.
-            out.quiet[sfb] = (settings_.improved ? 0.03 : 1.0) * std::pow(10.0, (detail::quiet_threshold_db(hz[sfb]) - 96.0) / 10.0) *
+            // The tuned model takes the listening level higher: its threshold in quiet lies 15 dB lower.
+            out.quiet[sfb] = (settings_.tuned ? 0.03 : 1.0) * std::pow(10.0, (detail::quiet_threshold_db(hz[sfb]) - 96.0) / 10.0) *
                              (layout.short_windows ? 1.5e13 : 1e15) * windows * std::max(1.0, line_count / 16.0);
         }
         return out;
@@ -942,7 +943,7 @@ public:
     // `mid_side` false keeps the two sides apart (channel mode stereo); true lets the encoder code sum and difference where
     // that is cheaper (joint stereo).
     std::string configure(unsigned sample_rate, bool stereo, unsigned bitrate_kbps, bool sbr = false, bool ps = false,
-                          bool mid_side = true, bool improved = true) {
+                          bool mid_side = true, bool improved = true, bool tuned = false) {
         sbr = sbr || bitrate_kbps <= dabplus::kSbrAlwaysKbps;
         if (ps && (!sbr || !stereo)) {
             return "parametric stereo needs SBR and a stereo input";
@@ -956,13 +957,14 @@ public:
             if (sample_rate != 48000 && sample_rate != 32000) {
                 return "SBR takes 48000 or 32000 samples per second";
             }
-            high = std::make_unique<sbr::Encoder>(settings.channels, bitrate_kbps, sample_rate, improved);
+            high = std::make_unique<sbr::Encoder>(settings.channels, bitrate_kbps, sample_rate, improved || tuned, tuned);
             settings.sample_rate = sample_rate / 2;
             settings.sbr_core = true;
             settings.cutoff_hz = sbr::crossover_hz(high->header(), sample_rate);
         }
         settings.mid_side = mid_side;
-        settings.improved = improved;
+        settings.improved = improved || tuned;
+        settings.tuned = tuned;
         std::string problem = validate(settings);
         if (!problem.empty()) {
             return problem;
@@ -978,8 +980,8 @@ public:
             return sbr ? "the bit rate is too low for HE-AAC" : "the bit rate is too low for AAC without SBR";
         }
         sbr_ = std::move(high);
-        // Twenty parameter bands pay for their bits from 40 kbit/s up; the first model keeps the plain down-mix and ten.
-        ps_ = ps ? std::make_unique<ps::Encoder>(improved && bitrate_kbps >= 40 ? ps::kFineParameterBands : ps::kParameterBands, improved)
+        // The tuned model has the down-mix that keeps opposite phase and, from 40 kbit/s up, twenty bands.
+        ps_ = ps ? std::make_unique<ps::Encoder>(tuned && bitrate_kbps >= 40 ? ps::kFineParameterBands : ps::kParameterBands, tuned)
                   : nullptr;
         bitrate_ = bitrate_kbps;
         encoder_ = std::make_unique<Encoder>(settings);
