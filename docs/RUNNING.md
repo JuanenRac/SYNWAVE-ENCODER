@@ -40,7 +40,7 @@ The logical frames go to `superframe_file` (read by SYNWAVE-MUX as `input.N = fi
 
 ## Audio inputs
 
-`fm_input` and `dab_input` take the same kinds of value; `_format` (`s16`, `s24`, `f32`) and `_channels` (1 or 2) describe raw PCM, always at 48 kHz.
+`fm_input` and `dab_input` take the same kinds of value; `_format` (`s16`, `s24`, `f32`) and `_channels` (1 or 2) describe raw PCM, at 48 kHz. A file input may be at any rate from 8000 to 192000 Hz when its `_resample` is `on` (off by default): the whole file is converted to 48 kHz when it is opened. A WAV file says its own rate; a raw one needs `_rate`.
 
 | Value | Audio |
 |---|---|

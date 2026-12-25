@@ -11,8 +11,9 @@ units of a super frame, so the bytes go where the audio needs them. PAD data goe
 
 `psy_model` (`--psy-model`) chooses how the noise is shared out. `improved`, the default, lets the masking fall faster towards
 higher frequencies, gives each band back the energy that coarse quantisation takes or adds (by moving its scale factor) and,
-from 24 to under 32 kbit/s a channel, starts the SBR band lower. `classic` is the first model. Both were compared with
-`tools/compare_references.py` only: by figures, not by ear.
+from 24 to under 32 kbit/s a channel, starts the SBR band lower. In HE-AAC it also marks transients sooner and rounds the
+levels of the high band up, and in Layer II it gives the masking a steeper upward slope. `classic` keeps the first model
+and its output. Both were compared with `tools/compare_references.py` only: by figures, not by ear.
 
 **AAC LC is the default** and wants higher bit rates than a usual DAB+ service: about 96 kbit/s or more for stereo. It
 accepts lower rates and narrows the audio bandwidth.
@@ -25,10 +26,11 @@ high band does not fit is sent without it.
 
 **Parametric stereo (HE-AAC v2) is there as well, off unless asked for**, and only with SBR and a stereo programme.
 `ps_encoder.hpp` mixes the two channels down to one, which the core and SBR code, and describes the stereo image once a
-frame: the intensity difference and the coherence of the channels in ten bands, inside the SBR data. It is meant for about
-24 to 48 kbit/s. The down-mix is scaled to keep the energy of the two channels; no phase parameters are sent, so what is in
-opposite phase in the two channels cancels out. It is a description of the image, not the two channels: the waveform of
-each is not kept.
+frame: the intensity difference and the coherence of the channels in ten bands, or twenty from 40 kbit/s, inside the SBR
+data. It is meant for about 24 to 48 kbit/s. The down-mix gives each frequency bin the mean power of the two channels, so
+what is in opposite phase does not cancel; it comes out 512 samples late. No phase parameters are sent. It is a
+description of the image, not the two channels: the waveform of each is not kept. With `psy_model = classic` the down-mix
+is the plain mean of the channels, raised to their power as a whole, and the bands are ten.
 
 **The rule of low bit rates:** at 48 kbit/s and below every DAB+ super frame that the encoder or the service makes has SBR,
 whatever `sbr` says, so these streams are never plain AAC LC. The lowest rates that do not fit (stereo at 8 kbit/s and
@@ -37,7 +39,7 @@ the sound is poor.
 
 In the service: `source = aac`, `bitrate_kbps`, `sbr` and `ps` (both `off` unless set) and `dab_input` (any input of the
 service, or `fm`).
-The service takes 48 kHz.
+The service takes 48 kHz; a file input at another rate is converted when its `_resample` is `on`.
 To build without the encoder: `cmake -DSYNWAVE_AAC_ENCODER=OFF`. Offline, from raw 16 bit PCM:
 
 ```sh
@@ -81,15 +83,16 @@ distance over the generated signals, dB, lower is closer):
 
 | Mode | kbit/s | SYNWAVE | FDK | FFmpeg |
 |---|---|---|---|---|
-| AAC LC | 128 | 1.05 | 0.30 | 0.56 |
-| HE-AAC | 64 | 1.52 | 0.67 | - |
-| HE-AAC | 48 | 1.93 | 0.83 | - |
-| HE-AAC v2 | 48 | 6.34 | 5.29 | - |
-| HE-AAC v2 | 32 | 6.77 | 5.40 | - |
-| Layer II | 192 | 1.01 | - | 0.95 |
-| Layer II | 128 | 1.91 | - | 1.69 |
+| AAC LC | 128 | 0.78 | 0.30 | 0.56 |
+| HE-AAC | 64 | 1.16 | 0.67 | - |
+| HE-AAC | 48 | 1.47 | 0.83 | - |
+| HE-AAC v2 | 48 | 2.78 | 5.29 | - |
+| HE-AAC v2 | 32 | 3.20 | 5.40 | - |
+| Layer II | 192 | 0.70 | - | 0.95 |
+| Layer II | 128 | 1.59 | - | 1.69 |
 
-The encoders of this repository are behind the references in every mode, clearly so in AAC and HE-AAC. The CI runner has
+By this measure the AAC LC and HE-AAC encoders are still behind the references, and HE-AAC v2 and Layer II are now closer to
+the source than them. It is one measure on generated signals, not a judgement of the sound. The CI runner has
 no FDK library with HE-AAC, so CI repeats only the AAC LC and Layer II comparisons with a reference.
 
 **Not checked:** no listening test, no comparison by ear with another encoder, no DAB+ receiver, no run on a Compute Module 5.
@@ -106,8 +109,8 @@ signal of tones, noise, hits and a voice-like sound:
 | AAC LC stereo | 128 | 20 |
 | HE-AAC stereo | 64 | 41 |
 | HE-AAC stereo | 48 | 55 |
-| HE-AAC v2 | 48 | 63 |
-| HE-AAC v2 | 32 | 75 |
+| HE-AAC v2 | 48 | 45 |
+| HE-AAC v2 | 32 | 36 |
 
 An ARM core is slower than that one, and how many encoders a board carries also depends on what else runs on it. The "AAC
 encoder" workflow reports the figures of a shared ARM64 runner, which is not the board of SYNWAVE. `tools/synwave_aacenc`
@@ -232,9 +235,10 @@ channel out.
 
 - HE-AAC: tuning by listening, added sinusoids for tones that the copy of the low band misses, channel coupling, a finer
   time grid for transients and coding along time.
-- HE-AAC v2: the phase parameters, the finer band grids and quantisers, more than one set of parameters a frame.
+- HE-AAC v2: the phase parameters, the grid of 34 bands and the finer quantisers, more than one set of parameters a frame.
 - Layer II: tuning by listening.
-- AAC LC: temporal noise shaping, resampling of other input rates and tuning by listening.
+- AAC LC: temporal noise shaping and tuning by listening.
+- Live inputs (network, sound card, pipe) take 48 kHz only; the conversion of other rates is for files.
 
 ## Patents
 

@@ -83,6 +83,31 @@ int test_down_mix() {
     return 0;
 }
 
+// Sides in opposite phase keep their level in the down-mix (the plain one loses them), and twenty bands are written when asked.
+int test_opposite_phase() {
+    for (const bool aligned : {true, false}) {
+        ps::Encoder encoder(ps::kFineParameterBands, aligned);
+        std::vector<float> pcm(2 * sbr::kFrame);
+        std::vector<float> mono(sbr::kFrame);
+        ps::Parameters out;
+        for (int frame = 0; frame < 4; ++frame) {
+            for (std::size_t n = 0; n < sbr::kFrame; ++n) {
+                pcm[2 * n] = noise();
+                pcm[2 * n + 1] = -pcm[2 * n];
+            }
+            out = encoder.process(pcm.data(), mono.data());
+        }
+        CHECK(out.bands == ps::kFineParameterBands && out.icc[ps::kFineParameterBands - 1] == 7);
+        double power = 0.0;
+        for (const float v : mono) {
+            power += static_cast<double>(v) * v;
+        }
+        power /= static_cast<double>(mono.size());
+        CHECK(aligned ? power > 0.7 * 0.25 * 0.25 / 3.0 : power < 1e-9);
+    }
+    return 0;
+}
+
 int test_super_frames() {
     aac::SuperFrameEncoder encoder;
     CHECK(!encoder.configure(48000, true, 64, false, true).empty());
@@ -113,6 +138,7 @@ int main() {
     CHECK(complete(ps::tables::kIcc));
     int result = test_parameters();
     result = result != 0 ? result : test_down_mix();
+    result = result != 0 ? result : test_opposite_phase();
     result = result != 0 ? result : test_super_frames();
     return result;
 }

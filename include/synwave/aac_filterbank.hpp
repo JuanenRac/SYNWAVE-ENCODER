@@ -36,7 +36,7 @@ namespace detail {
 // order of the inputs and the twiddle factors of every stage are worked out once, so that a transform allocates nothing.
 class Fft {
 public:
-    static constexpr std::size_t kLargest = 512;
+    static constexpr std::size_t kLargest = 1024;
 
     explicit Fft(std::size_t size) : size_(size), order_(size) {
         std::vector<std::size_t> factors;
@@ -141,7 +141,7 @@ public:
             after_[n] = std::polar(1.0, -kPi * static_cast<double>(n) / m);
         }
     }
-    // M is at most 2 * Fft::kLargest.
+    // M is at most Fft::kLargest.
     void operator()(const double* in, double* out) const {
         std::array<std::array<double, Fft::kLargest>, 4> v;
         for (std::size_t n = 0; n < size_ / 2; ++n) {
@@ -206,7 +206,7 @@ public:
     explicit Mdct(std::size_t size) : size_(size), dct_(size) {}
     void forward(const double* x, double* out) const {
         const std::size_t h = size_ / 2;
-        std::array<double, 2 * Fft::kLargest> u;
+        std::array<double, Fft::kLargest> u;
         for (std::size_t n = 0; n < h; ++n) {
             u[n] = -x[3 * h - 1 - n] - x[3 * h + n];
             u[h + n] = x[n] - x[size_ - 1 - n];

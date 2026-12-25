@@ -760,13 +760,14 @@ private:
             for (std::size_t other = 0; other < per_group; ++other) {
                 const double distance = z[sfb] - z[other];
                 // How fast the masking falls towards higher and towards lower frequencies, in dB a Bark.
-                const double up = settings_.improved ? 6.0 : 15.0;
+                const double up = settings_.improved ? 5.0 : 15.0;
                 const double db = distance >= 0 ? up * distance : -30.0 * distance;
                 out.weight[sfb * per_group + other] = std::pow(10.0, -db / 10.0);
             }
             // A full scale sine has an energy near 1e15 in these coefficients and stands for 96 dB.
             const double line_count = static_cast<double>(layout.start[sfb + 1] - layout.start[sfb]) / windows;
-            out.quiet[sfb] = std::pow(10.0, (detail::quiet_threshold_db(hz[sfb]) - 96.0) / 10.0) *
+            // The second model takes the listening level higher: its threshold in quiet lies 15 dB lower.
+            out.quiet[sfb] = (settings_.improved ? 0.03 : 1.0) * std::pow(10.0, (detail::quiet_threshold_db(hz[sfb]) - 96.0) / 10.0) *
                              (layout.short_windows ? 1.5e13 : 1e15) * windows * std::max(1.0, line_count / 16.0);
         }
         return out;
@@ -977,7 +978,9 @@ public:
             return sbr ? "the bit rate is too low for HE-AAC" : "the bit rate is too low for AAC without SBR";
         }
         sbr_ = std::move(high);
-        ps_ = ps ? std::make_unique<ps::Encoder>() : nullptr;
+        // Twenty parameter bands pay for their bits from 40 kbit/s up; the first model keeps the plain down-mix and ten.
+        ps_ = ps ? std::make_unique<ps::Encoder>(improved && bitrate_kbps >= 40 ? ps::kFineParameterBands : ps::kParameterBands, improved)
+                  : nullptr;
         bitrate_ = bitrate_kbps;
         encoder_ = std::make_unique<Encoder>(settings);
         return std::string();

@@ -4,13 +4,58 @@
 // GPL-3.0-or-later - see LICENSE
 // =============================================================================
 #include "synwave/audio_input.hpp"
+#include "synwave/rate_convert.hpp"
 
+#include <cmath>
 #include <cstdint>
 #include <vector>
 
 #include "check.hpp"
 
+namespace {
+
+std::vector<float> tone(double hz, unsigned rate, std::size_t frames) {
+    std::vector<float> out(frames);
+    for (std::size_t n = 0; n < frames; ++n) {
+        out[n] = static_cast<float>(0.5 * std::sin(2.0 * 3.14159265358979323846 * hz * static_cast<double>(n) / rate));
+    }
+    return out;
+}
+
+// Power of the difference between `got` and `wanted`, and of `got` itself, away from the two ends.
+double middle_power(const std::vector<float>& got, const std::vector<float>& wanted) {
+    double sum = 0.0;
+    std::size_t count = 0;
+    for (std::size_t n = 200; n + 200 < got.size(); ++n, ++count) {
+        const double d = static_cast<double>(got[n]) - (wanted.empty() ? 0.0 : wanted[n]);
+        sum += d * d;
+    }
+    return sum / static_cast<double>(count);
+}
+
+// Rate conversion: in time, clean, and nothing folded back.
+int test_convert_rate() {
+    using synwave::encoder::convert_rate;
+    for (const unsigned rate : {8000U, 22050U, 32000U, 44100U, 96000U, 192000U}) {
+        const std::vector<float> got = convert_rate(tone(1000.0, rate, rate / 2), 1, rate);
+        CHECK(got.size() == 24000);
+        CHECK(middle_power(got, tone(1000.0, 48000, 24000)) < 0.125 * 1e-5);  // 50 dB under the tone
+    }
+    // 30 kHz cannot be carried at 48 kHz.
+    CHECK(middle_power(convert_rate(tone(30000.0, 96000, 48000), 1, 96000), {}) < 0.125 * 1e-5);
+    CHECK(convert_rate(tone(1000.0, 48000, 100), 1, 48000) == tone(1000.0, 48000, 100));
+    CHECK(convert_rate(tone(1000.0, 48000, 100), 1, 4000).empty());
+    CHECK(convert_rate(tone(1000.0, 48000, 100), 0, 44100).empty());
+    CHECK(convert_rate({}, 2, 44100).empty());
+    return 0;
+}
+
+}  // namespace
+
 int main() {
+    if (test_convert_rate() != 0) {
+        return 1;
+    }
     using synwave::encoder::AudioFormat;
     using synwave::encoder::SampleFormat;
     using synwave::encoder::decode_audio;

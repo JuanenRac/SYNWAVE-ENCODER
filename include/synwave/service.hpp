@@ -244,6 +244,11 @@ inline std::string parse_config(std::string_view source, Config& config) {
             ok = parse_sample_format(value, in->format.format);
         } else if (in != nullptr && option == "_downmix") {
             ok = text::to_bool(value, in->downmix);
+        } else if (in != nullptr && option == "_resample") {
+            ok = text::to_bool(value, in->resample);
+        } else if (in != nullptr && option == "_rate") {
+            ok = text::to_unsigned(value, 10, static_cast<unsigned long>(kHighestInputRate), whole) && whole >= kLowestInputRate;
+            in->rate = static_cast<unsigned>(whole);
         } else if (in != nullptr && option == "_channels") {
             ok = text::to_unsigned(value, 10, static_cast<unsigned long>(kMostChannels), whole) && whole >= 1;
             in->format.channels = static_cast<unsigned>(whole);
@@ -329,6 +334,12 @@ inline std::string parse_config(std::string_view source, Config& config) {
     for (const input::Settings* in : {&c.fm_input, &c.dab_input}) {
         if (in->spec.kind != input::Kind::None && in->spec.kind != input::Kind::Sdp && in->format.channels > 2 && !in->downmix) {
             return "an input of more than two channels needs its _downmix = on";
+        }
+        if (in->rate != 48000 && !in->resample) {
+            return "an input at another rate than 48000 Hz needs its _resample = on";
+        }
+        if (in->resample && in->spec.kind != input::Kind::None && in->spec.kind != input::Kind::File) {
+            return "only a file input can be converted from another rate";
         }
     }
     const bool fm_input = c.fm_input.spec.kind != input::Kind::None;
@@ -486,7 +497,7 @@ public:
         }
 #endif
         if (config.source == Source::Mp2) {
-            const std::string problem = mp2_.configure(mp2_header(config));
+            const std::string problem = mp2_.configure(mp2_header(config), config.psy_improved);
             if (!problem.empty()) {
                 return "source = mp2: " + problem;
             }

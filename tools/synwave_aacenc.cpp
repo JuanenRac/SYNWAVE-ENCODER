@@ -8,7 +8,7 @@
 //                  [--psy-model improved|classic] [--out programme.dabp] [--loas units.loas]
 // --channels is that of the input (1 to 8; more than two are mixed down), --mode that of the programme: mono, stereo (the
 // sides apart), joint_stereo (sum and difference where cheaper; the default for two channels) or parametric_stereo. The
-// input samples are at the rate of --rate.
+// input samples are at the rate of --rate, or at that of --input-rate (8000 to 192000), from which they are converted.
 // --loas writes the same access units in a LATM/LOAS stream, which ordinary AAC decoders read (used to check the encoder).
 // --sbr on codes HE-AAC (off unless given above 48 kbit/s, always used at 48 and below), --ps on with it HE-AAC v2
 // (parametric stereo, two channels only). --loas is for AAC LC only.
@@ -24,6 +24,7 @@
 
 #include "synwave/aac_encoder.hpp"
 #include "synwave/audio_input.hpp"
+#include "synwave/rate_convert.hpp"
 
 namespace enc = synwave::encoder;
 
@@ -70,6 +71,7 @@ int fail(const std::string& problem) {
 int main(int argc, char** argv) {
     unsigned bitrate = 128;
     unsigned rate = 48000;
+    unsigned input_rate = 0;  // of the input samples, when it is not that of --rate
     unsigned channels = 2;
     std::string in;
     std::string out;
@@ -86,6 +88,11 @@ int main(int argc, char** argv) {
             bitrate = number;
         } else if (key == "--rate") {
             rate = number;
+        } else if (key == "--input-rate") {
+            if (!enc::convertible_rate(number)) {
+                return fail("--input-rate must be 8000 to 192000");
+            }
+            input_rate = number;
         } else if (key == "--channels") {
             channels = number;
         } else if (key == "--sbr" && (value == "on" || value == "off")) {
@@ -147,6 +154,9 @@ int main(int argc, char** argv) {
     }
     pcm = enc::remix(pcm, channels, stereo ? 2U : 1U);
     channels = stereo ? 2 : 1;
+    if (input_rate != 0) {
+        pcm = enc::convert_rate(pcm, channels, input_rate, rate);
+    }
     std::ofstream frames(out, std::ios::binary);
     std::ofstream units(stream, std::ios::binary);
     const std::size_t per_frame = encoder.samples() * channels;

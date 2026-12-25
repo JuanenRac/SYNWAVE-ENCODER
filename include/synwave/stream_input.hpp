@@ -22,6 +22,7 @@
 #include <utility>
 #include <vector>
 
+#include "synwave/rate_convert.hpp"
 #include "synwave/audio_input.hpp"
 #include "synwave/contribution.hpp"
 #include "synwave/live_buffer.hpp"
@@ -563,10 +564,11 @@ private:
     bool started_ = false;
 };
 
-// The header of a WAV file: PCM of 16 or 24 bits or 32-bit float, mono or stereo (`most` 8: up to eight channels), at 48 kHz.
+// The header of a WAV file: PCM of 16 or 24 bits or 32-bit float, mono or stereo (`most` 8: up to eight channels), at 48 kHz
+// (`any_rate`: at any rate that convert_rate takes).
 // `begin` and `size` give the samples. An empty string on success.
 inline std::string parse_wav(const Bytes& file, AudioFormat& format, std::size_t& begin, std::size_t& size,
-                             unsigned most = 2) {
+                             unsigned most = 2, bool any_rate = false) {
     const auto u16 = [&](std::size_t at) { return static_cast<unsigned>(file[at]) | (static_cast<unsigned>(file[at + 1]) << 8); };
     const auto u32 = [&](std::size_t at) { return static_cast<std::uint32_t>(u16(at)) | (static_cast<std::uint32_t>(u16(at + 2)) << 16); };
     if (file.size() < 12 || std::memcmp(file.data(), "RIFF", 4) != 0 || std::memcmp(file.data() + 8, "WAVE", 4) != 0) {
@@ -599,8 +601,11 @@ inline std::string parse_wav(const Bytes& file, AudioFormat& format, std::size_t
             if (!have_format) {
                 return "the WAV file has no format before its data";
             }
-            if (found.channels < 1 || found.channels > most || found.sample_rate_hz != kSampleRate) {
-                return most > 2 ? "the WAV file must have 1 to 8 channels at 48000 Hz" : "the WAV file must be mono or stereo at 48000 Hz";
+            const bool rate_taken = any_rate ? convertible_rate(found.sample_rate_hz) : found.sample_rate_hz == kSampleRate;
+            if (found.channels < 1 || found.channels > most || !rate_taken) {
+                const std::string channels = most > 2 ? "1 to 8 channels" : "mono or stereo";
+                return "the WAV file must be " + (most > 2 ? "of " + channels : channels) +
+                       (any_rate ? " at 8000 to 192000 Hz" : " at 48000 Hz");
             }
             format = found;
             begin = body;
@@ -630,6 +635,8 @@ struct Settings {
     std::string interface;  // RTP and AES67 multicast: the address of the network port; empty lets the system choose
     unsigned pair = 1;      // AES67 with more than two channels: the first channel of the stereo pair taken
     bool downmix = false;   // inputs of 3 to 8 channels mixed down to two (downmix_to_stereo), instead of a pair
+    bool resample = false;  // file inputs at other rates than 48 kHz converted to it
+    unsigned rate = 48000;  // of a raw PCM file (a WAV file says its own)
 };
 
 // One audio input. Every call of read() gives the next `frames` sample frames as interleaved stereo at 48 kHz.
@@ -845,15 +852,46 @@ private:
         if (extension == ".wav" || extension == ".WAV") {
             std::size_t begin = 0;
             std::size_t size = 0;
-            const std::string problem = parse_wav(file_, format_, begin, size, settings_.downmix ? kMostChannels : 2U);
+            const std::string problem =
+                parse_wav(file_, format_, begin, size, settings_.downmix ? kMostChannels : 2U, settings_.resample);
             if (!problem.empty()) {
                 return name + ": " + problem;
             }
             file_.erase(file_.begin(), file_.begin() + static_cast<std::ptrdiff_t>(begin));
             file_.resize(size);
+        } else if (settings_.resample) {
+            format_.sample_rate_hz = settings_.rate;
         }
         file_.resize(file_.size() - file_.size() % frame_bytes(format_));
+        if (!file_.empty() && format_.sample_rate_hz != kSampleRate) {
+            return convert_file(name);
+        }
         return file_.empty() ? "cannot read " + name : std::string();
+    }
+
+    // The whole file converted to 48 kHz once, kept as 32-bit floats.
+    std::string convert_file(const std::string& name) {
+        std::vector<float> samples;
+        if (!decode_audio(format_, file_.data(), file_.size(), samples)) {
+            return name + ": the file has samples that are not numbers";
+        }
+        const unsigned long long frames = samples.size() / format_.channels;
+        if (frames * kSampleRate / format_.sample_rate_hz * format_.channels * sizeof(float) > kFileMaxBytes) {
+            return name + " is larger than 256 MB at 48000 Hz";
+        }
+        samples = convert_rate(samples, format_.channels, format_.sample_rate_hz);
+        format_.format = SampleFormat::F32;
+        format_.sample_rate_hz = kSampleRate;
+        file_.clear();
+        file_.reserve(samples.size() * sizeof(float));
+        for (const float v : samples) {
+            std::uint32_t raw = 0;
+            std::memcpy(&raw, &v, sizeof raw);
+            for (int shift = 0; shift < 32; shift += 8) {
+                file_.push_back(static_cast<std::uint8_t>(raw >> shift));
+            }
+        }
+        return file_.empty() ? name + " is too short" : std::string();
     }
 
     bool open_udp() {

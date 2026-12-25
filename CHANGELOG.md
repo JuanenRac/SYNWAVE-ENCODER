@@ -4,6 +4,10 @@ All notable changes to this project are documented here.
 
 ## [Unreleased]
 
+- Quality: the improved psychoacoustic models (`psy_model = improved`, the default; `classic` keeps the former output) are closer to the source in the comparison of `tools/compare_references.py`. Mean log spectral distance, dB: AAC LC 128 kbit/s 0.84 to 0.78, HE-AAC 64 1.35 to 1.16, HE-AAC 48 1.70 to 1.47, Layer II 192 1.01 to 0.70, Layer II 128 1.91 to 1.59. Figures, not a listening test.
+- HE-AAC v2: the two sides are mixed down bin by bin with their mean power, so what is in opposite or shifted phase no longer cancels, and from 40 kbit/s the image is described in twenty bands. Mean log spectral distance, dB: 48 kbit/s 6.26 to 2.78, 32 kbit/s 6.64 to 3.20. The down-mix adds 512 samples (10.7 ms at 48 kHz) of delay.
+- Layer II: `psy_model` now applies to it too, with `--psy-model` in `synwave-mp2enc`.
+- File inputs at other rates, 8000 to 192000 Hz, can be converted to 48 kHz: `dab_input_resample` and `fm_input_resample` (off by default), `_rate` for raw files, and `--input-rate` in `synwave-aacenc` and `synwave-mp2enc`.
 - Performance: the DAB+ encoder takes a fraction of the processor time it took, with the same output, byte for byte, in the six configurations compared on x86-64 (from 4.4 to 55 times real time for HE-AAC at 48 kbit/s on a desktop core, from 3.5 to 20 for AAC LC at 128 kbit/s). The inner loops are vectorised (NEON on 64 bit ARM, SSE2 and, on x86-64 Linux with GCC, AVX2 picked at start), the noise search counts bits without writing them and keeps what it has measured, the transforms allocate nothing, and the fixed tables are worked out once for all encoders of a program.
 - Build: the codec targets are compiled with `-O3`, also in a Release build, where `-O2` used to take its place.
 - CI: the ARM64 job reports how many times faster than real time one encoder runs in each mode.
