@@ -4,6 +4,8 @@ All notable changes to this project are documented here.
 
 ## [Unreleased]
 
+## [0.0.7] - Faster encoding, better quality options and programme data
+
 - Several data sub-fields in one X-PAD field: `subfields = 1` to `4` in `pad.conf` (1, the factory value, keeps the output as it was). Variable size X-PAD only.
 - Pictures of the slideshow can be resized and recompressed to what a receiver takes (320 x 240 JPEG of at most 51200 bytes): `slide_fit = on` in the service, `--slides-fit` in `synwave-dabframes`, off unless asked for. Needs libjpeg and libpng at build time (`SYNWAVE_SLIDE_FIT`, on when both are found); a picture that already fits is sent as it is.
 - AAC LC temporal noise shaping: `tns = on` (`--tns on`), long windows only, off unless asked for.
