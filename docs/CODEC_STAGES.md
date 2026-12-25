@@ -96,6 +96,23 @@ no FDK library with HE-AAC, so CI repeats only the AAC LC and Layer II compariso
 The masking models, the block switching thresholds and every choice of the SBR and parametric stereo descriptions are a
 first choice, not tuned by listening.
 
+### Processor time
+
+One encoder of one programme, on one core of an AMD Ryzen 5 7520U (GCC, Release), as times faster than real time with a test
+signal of tones, noise, hits and a voice-like sound:
+
+| Mode | kbit/s | times real time |
+|---|---|---|
+| AAC LC stereo | 128 | 20 |
+| HE-AAC stereo | 64 | 41 |
+| HE-AAC stereo | 48 | 55 |
+| HE-AAC v2 | 48 | 63 |
+| HE-AAC v2 | 32 | 75 |
+
+An ARM core is slower than that one, and how many encoders a board carries also depends on what else runs on it. The "AAC
+encoder" workflow reports the figures of a shared ARM64 runner, which is not the board of SYNWAVE. `tools/synwave_aacenc`
+prints the figure (`realtime_factor`) of any run.
+
 ## An external encoder
 
 A DAB+ encoder that you supply runs as a program of its own. There are two ways to connect it:

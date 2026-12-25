@@ -88,6 +88,17 @@ jobs:
               print(line)
               open(os.environ["GITHUB_STEP_SUMMARY"], "a").write(line + "\n\n")
               ok = ok and min(factors) >= 2.0
+          # One encoder alone, each mode: how many times faster than real time.
+          table = "| mode | times real time |\n|---|---|\n"
+          for name, options in (("AAC LC 128", ["--bitrate", "128"]), ("HE-AAC 64", ["--bitrate", "64"]),
+                                ("HE-AAC 48", ["--bitrate", "48"]), ("HE-AAC v2 48", ["--bitrate", "48", "--ps", "on"]),
+                                ("HE-AAC v2 32", ["--bitrate", "32", "--ps", "on"])):
+              if name.startswith("HE-AAC "):
+                  options = options + ["--sbr", "on"]
+              run = subprocess.run(["build/synwave-aacenc", "--in", "load.raw"] + options, stdout=subprocess.PIPE, text=True, check=True)
+              table += "| %s | %s |\n" % (name, run.stdout.split("realtime_factor=")[1].strip())
+          print(table)
+          open(os.environ["GITHUB_STEP_SUMMARY"], "a").write(table + "\n")
           sys.exit(0 if ok else 1)
           PY
           nproc && lscpu | head -20

@@ -14,6 +14,7 @@
 #include <vector>
 
 #include "synwave/aac_stages.hpp"
+#include "synwave/kernels.hpp"
 #include "synwave/sbr_tables.hpp"
 
 namespace synwave::encoder::sbr {
@@ -173,15 +174,27 @@ public:
     }
 
     // `in` holds kFrame samples, `out` receives kCoreFrame.
-    void process(const float* in, float* out) {
+    SYNWAVE_VECTOR void process(const float* in, float* out) {
         std::copy(held_.begin(), held_.end(), line_.begin());
         std::copy(in, in + kFrame, line_.begin() + static_cast<std::ptrdiff_t>(held_.size()));
-        for (std::size_t n = 0; n < kCoreFrame; ++n) {
-            double sum = 0.0;
-            for (std::size_t k = 0; k < kTaps; ++k) {
-                sum += h_[k] * line_[2 * n + k];
+        // The even and the odd samples apart: each tap then adds a run of neighbours, which vectorises. The taps are added in
+        // their order for every output sample.
+        constexpr std::size_t kHalf = (kFrame + kTaps - 1) / 2;
+        std::array<std::array<double, kHalf>, 2> side;
+        for (std::size_t i = 0; i < kHalf; ++i) {
+            side[0][i] = line_[2 * i];
+            side[1][i] = line_[2 * i + 1];
+        }
+        std::array<double, kCoreFrame> sum{};
+        for (std::size_t k = 0; k < kTaps; ++k) {
+            // Every other tap of a half band filter is zero (1e-17 as computed, far below what the output can show).
+            if (std::abs(h_[k]) < 1e-12) {
+                continue;
             }
-            out[n] = static_cast<float>(sum);
+            kernels::add_scaled(sum.data(), side[k % 2].data() + k / 2, h_[k], kCoreFrame);
+        }
+        for (std::size_t n = 0; n < kCoreFrame; ++n) {
+            out[n] = static_cast<float>(sum[n]);
         }
         std::copy(line_.end() - static_cast<std::ptrdiff_t>(held_.size()), line_.end(), held_.begin());
     }
@@ -193,47 +206,70 @@ private:
 };
 
 // Our own complex analysis bank of 64 subbands with a hop of 64 samples: a Kaiser windowed sinc of 640 taps, normalised to a
-// gain of one at the centre of a subband, modulated to the centres. Its energies are put on the scale of a decoder by one
-// constant.
+// gain of one at the centre of a subband, modulated to the centres. The modulation is a transform of 64 points. Its energies
+// are put on the scale of a decoder by one constant.
 class Analysis {
 public:
     using Column = std::array<std::complex<double>, kBands>;
 
-    Analysis() {
-        double sum = 0.0;
-        for (std::size_t n = 0; n < kWindow; ++n) {
-            const double t = static_cast<double>(n) - (kWindow - 1) / 2.0;
-            const double sinc = std::sin(kPiSbr * t / 128.0) / (kPiSbr * t);
-            const double x = 2.0 * static_cast<double>(n) / (kWindow - 1) - 1.0;
-            h_[n] = sinc * bessel(8.0 * std::sqrt(std::max(0.0, 1.0 - x * x))) / bessel(8.0);
-            sum += h_[n];
-        }
-        for (double& v : h_) {
-            v /= sum;
-            square_ += v * v;
-        }
-        for (std::size_t k = 0; k < kBands; ++k) {
-            for (std::size_t m = 0; m < 128; ++m) {
-                const double phase = -kPiSbr / 64.0 * (static_cast<double>(k) + 0.5) * (static_cast<double>(m) - (kWindow - 1) / 2.0);
-                turn_[k][m] = std::polar(1.0, phase);
-            }
-        }
-    }
+    Analysis() = default;
 
-    // The subbands of the 640 samples at `x`.
-    Column column(const float* x) const {
+    // The subbands of the 640 samples at `x`: the sum over the 128 folded values f of f[m] e^(-i pi (k + 1/2) (m - c) / 64),
+    // c the middle of the window.
+    SYNWAVE_VECTOR Column column(const float* x) const {
+        const Shared& t = shared();
         std::array<double, 128> folded{};
+        std::array<double, kWindow> v;
         for (std::size_t n = 0; n < kWindow; ++n) {
-            const double v = h_[n] * x[n];
-            folded[n % 128] += (n / 128) % 2 == 0 ? v : -v;
+            v[n] = t.h[n] * x[n];
         }
-        Column out{};
-        for (std::size_t k = 0; k < kBands; ++k) {
-            std::complex<double> sum = 0.0;
-            for (std::size_t m = 0; m < 128; ++m) {
-                sum += folded[m] * turn_[k][m];
+        for (std::size_t block = 0; block < kWindow / 128; ++block) {
+            kernels::add_scaled(folded.data(), v.data() + 128 * block, block % 2 == 0 ? 1.0 : -1.0, 128);
+        }
+        // The 128 real values as 64 complex ones: their transform gives the even subbands of the sum over 128, and the odd
+        // ones are the conjugates of even ones further up.
+        std::array<std::array<double, 64>, 4> z;
+        for (std::size_t n = 0; n < 64; ++n) {
+            const std::size_t from = t.order[n];
+            const double re = folded[from];
+            const double im = -folded[from + 64];
+            z[0][n] = re * t.pre_re[from] - im * t.pre_im[from];
+            z[1][n] = re * t.pre_im[from] + im * t.pre_re[from];
+        }
+        // The first two stages in one pass: their factors are 1 and -i.
+        for (std::size_t n = 0; n < 64; n += 4) {
+            const double a_re = z[0][n] + z[0][n + 1];
+            const double a_im = z[1][n] + z[1][n + 1];
+            const double b_re = z[0][n] - z[0][n + 1];
+            const double b_im = z[1][n] - z[1][n + 1];
+            const double c_re = z[0][n + 2] + z[0][n + 3];
+            const double c_im = z[1][n + 2] + z[1][n + 3];
+            const double d_re = z[0][n + 2] - z[0][n + 3];
+            const double d_im = z[1][n + 2] - z[1][n + 3];
+            z[2][n] = a_re + c_re;
+            z[3][n] = a_im + c_im;
+            z[2][n + 1] = b_re + d_im;
+            z[3][n + 1] = b_im - d_re;
+            z[2][n + 2] = a_re - c_re;
+            z[3][n + 2] = a_im - c_im;
+            z[2][n + 3] = b_re - d_im;
+            z[3][n + 3] = b_im + d_re;
+        }
+        std::size_t at = 6;
+        unsigned in = 2;
+        for (std::size_t part = 4; part < 64; part *= 2, in ^= 2U) {
+            for (std::size_t block = 0; block < 64; block += 2 * part) {
+                kernels::butterflies(z[in].data() + block, z[in + 1].data() + block, t.w_re.data() + at, t.w_im.data() + at,
+                                     z[in ^ 2U].data() + block, z[(in ^ 2U) + 1].data() + block, part);
             }
-            out[k] = sum;
+            at += 2 * part;
+        }
+        Column out;
+        for (std::size_t k = 0; k < kBands; ++k) {
+            const std::size_t j = k % 2 == 0 ? k / 2 : (127 - k) / 2;
+            const double re = z[in][j];
+            const double im = k % 2 == 0 ? z[in + 1][j] : -z[in + 1][j];
+            out[k] = {re * t.post_re[k] - im * t.post_im[k], re * t.post_im[k] + im * t.post_re[k]};
         }
         return out;
     }
@@ -241,7 +277,7 @@ public:
     // From |column|^2 to the energy of a decoder, for noise at full scale 1.0.
     double decoder_scale() const {
         constexpr double full = 64.0 * 32768.0;
-        return full * full / (64.0 * square_);
+        return full * full / (64.0 * shared().square);
     }
 
     // How well two columns of white noise predict the third, as the part that stays: the bank overlaps, so noise is not
@@ -249,14 +285,15 @@ public:
     double noise_residual() const {
         double r1 = 0.0;
         double r2 = 0.0;
+        const Shared& t = shared();
         for (std::size_t n = 0; n + 64 < kWindow; ++n) {
-            r1 += h_[n] * h_[n + 64];
+            r1 += t.h[n] * t.h[n + 64];
         }
         for (std::size_t n = 0; n + 128 < kWindow; ++n) {
-            r2 += h_[n] * h_[n + 128];
+            r2 += t.h[n] * t.h[n + 128];
         }
-        const double a = r1 / square_;
-        const double b = r2 / square_;
+        const double a = r1 / t.square;
+        const double b = r2 / t.square;
         const double d = 1.0 - a * a;
         const double p1 = a * (1.0 - b) / d;
         const double p2 = (b - a * a) / d;
@@ -264,19 +301,70 @@ public:
     }
 
 private:
-    static double bessel(double x) {
-        double term = 1.0;
-        double sum = 1.0;
-        for (int k = 1; k < 32; ++k) {
-            term *= (x / (2.0 * k)) * (x / (2.0 * k));
-            sum += term;
-        }
-        return sum;
-    }
+    // The prototype and the factors of the transform, made once: all encoders of a program share them.
+    struct Shared {
+        std::array<double, kWindow> h{};
+        double square = 0.0;
+        std::array<std::size_t, 64> order{};  // of the inputs of the transform
+        std::array<double, 64> pre_re{};
+        std::array<double, 64> pre_im{};
+        std::array<double, 126> w_re{};  // of the six stages, one after the other
+        std::array<double, 126> w_im{};
+        std::array<double, kBands> post_re{};
+        std::array<double, kBands> post_im{};
 
-    std::array<double, kWindow> h_{};
-    double square_ = 0.0;
-    std::array<std::array<std::complex<double>, 128>, kBands> turn_{};
+        Shared() {
+            double sum = 0.0;
+            for (std::size_t n = 0; n < kWindow; ++n) {
+                const double t = static_cast<double>(n) - (kWindow - 1) / 2.0;
+                const double sinc = std::sin(kPiSbr * t / 128.0) / (kPiSbr * t);
+                const double x = 2.0 * static_cast<double>(n) / (kWindow - 1) - 1.0;
+                h[n] = sinc * bessel(8.0 * std::sqrt(std::max(0.0, 1.0 - x * x))) / bessel(8.0);
+                sum += h[n];
+            }
+            for (double& v : h) {
+                v /= sum;
+                square += v * v;
+            }
+            for (std::size_t n = 0; n < 64; ++n) {
+                std::size_t reversed = 0;
+                for (std::size_t bit = 0; bit < 6; ++bit) {
+                    reversed |= ((n >> bit) & 1U) << (5 - bit);
+                }
+                order[n] = reversed;
+                pre_re[n] = std::cos(-kPiSbr * static_cast<double>(n) / 128.0);
+                pre_im[n] = std::sin(-kPiSbr * static_cast<double>(n) / 128.0);
+            }
+            std::size_t at = 0;
+            for (std::size_t part = 1; part < 64; part *= 2) {
+                for (std::size_t k = 0; k < 2 * part; ++k, ++at) {
+                    const double phase = -kPiSbr * static_cast<double>(k) / static_cast<double>(part);
+                    w_re[at] = std::cos(phase);
+                    w_im[at] = std::sin(phase);
+                }
+            }
+            for (std::size_t k = 0; k < kBands; ++k) {
+                const double phase = kPiSbr / 64.0 * (static_cast<double>(k) + 0.5) * ((kWindow - 1) / 2.0);
+                post_re[k] = std::cos(phase);
+                post_im[k] = std::sin(phase);
+            }
+        }
+
+        static double bessel(double x) {
+            double term = 1.0;
+            double sum = 1.0;
+            for (int k = 1; k < 32; ++k) {
+                term *= (x / (2.0 * k)) * (x / (2.0 * k));
+                sum += term;
+            }
+            return sum;
+        }
+    };
+
+    static const Shared& shared() {
+        static const Shared all;
+        return all;
+    }
 };
 
 namespace detail {

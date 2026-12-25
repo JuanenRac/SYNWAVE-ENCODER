@@ -10,7 +10,10 @@
 #include <cmath>
 #include <complex>
 #include <cstddef>
+#include <utility>
 #include <vector>
+
+#include "synwave/kernels.hpp"
 
 namespace synwave::encoder::aac {
 
@@ -29,46 +32,103 @@ enum class WindowSequence : unsigned { OnlyLong = 0, LongStart = 1, EightShort =
 
 namespace detail {
 
-// Discrete Fourier transform of any length, split by its prime factors (480 = 2*2*2*2*2*3*5 and 60 = 2*2*3*5 here).
+// Discrete Fourier transform of any length, split by its prime factors (480 = 2*2*2*2*2*3*5 and 60 = 2*2*3*5 here). The
+// order of the inputs and the twiddle factors of every stage are worked out once, so that a transform allocates nothing.
 class Fft {
 public:
-    explicit Fft(std::size_t size) : root_(size) {
-        for (std::size_t i = 0; i < size; ++i) {
-            root_[i] = std::polar(1.0, -2.0 * kPi * static_cast<double>(i) / static_cast<double>(size));
+    static constexpr std::size_t kLargest = 512;
+
+    explicit Fft(std::size_t size) : size_(size), order_(size) {
+        std::vector<std::size_t> factors;
+        for (std::size_t left = size, p = 2; left > 1; ++p) {
+            for (; left % p == 0; left /= p) {
+                factors.push_back(p);
+            }
+        }
+        arrange(factors, 0, 0, 1, 0, size);
+        std::size_t block = 1;
+        for (std::size_t level = factors.size(); level-- > 0;) {
+            Stage stage;
+            stage.radix = factors[level];
+            stage.part = block;
+            block *= stage.radix;
+            const std::size_t step = size / block;
+            for (std::size_t r = 1; r < stage.radix; ++r) {
+                for (std::size_t k = 0; k < block; ++k) {
+                    const std::size_t at = (r * k % block) * step;
+                    const std::complex<double> root = std::polar(1.0, -2.0 * kPi * static_cast<double>(at) / static_cast<double>(size));
+                    stage.re.push_back(root.real());
+                    stage.im.push_back(root.imag());
+                }
+            }
+            stages_.push_back(std::move(stage));
         }
     }
-    std::vector<std::complex<double>> operator()(const std::vector<std::complex<double>>& in) const {
-        std::vector<std::complex<double>> out(in.size());
-        run(in.data(), 1, out.data(), in.size());
-        return out;
+
+    // `in_re` and `in_im` hold size() values, at most kLargest; so do `out_re` and `out_im`.
+    SYNWAVE_VECTOR void operator()(const double* in_re, const double* in_im, double* out_re, double* out_im) const {
+        std::array<std::array<double, kLargest>, 4> work;
+        double* from_re = work[0].data();
+        double* from_im = work[1].data();
+        double* to_re = work[2].data();
+        double* to_im = work[3].data();
+        for (std::size_t i = 0; i < size_; ++i) {
+            from_re[i] = in_re[order_[i]];
+            from_im[i] = in_im[order_[i]];
+        }
+        for (const Stage& s : stages_) {
+            const std::size_t block = s.radix * s.part;
+            for (std::size_t at = 0; at < size_; at += block) {
+                if (s.radix == 2) {
+                    synwave::encoder::kernels::butterflies(from_re + at, from_im + at, s.re.data(), s.im.data(), to_re + at, to_im + at,
+                                                           s.part);
+                    continue;
+                }
+                for (std::size_t k = 0; k < block; ++k) {
+                    double re = from_re[at + k % s.part];
+                    double im = from_im[at + k % s.part];
+                    for (std::size_t r = 1; r < s.radix; ++r) {
+                        const double a = from_re[at + r * s.part + k % s.part];
+                        const double b = from_im[at + r * s.part + k % s.part];
+                        const double c = s.re[(r - 1) * block + k];
+                        const double d = s.im[(r - 1) * block + k];
+                        re += a * c - b * d;
+                        im += a * d + b * c;
+                    }
+                    to_re[at + k] = re;
+                    to_im[at + k] = im;
+                }
+            }
+            std::swap(from_re, to_re);
+            std::swap(from_im, to_im);
+        }
+        std::copy_n(from_re, size_, out_re);
+        std::copy_n(from_im, size_, out_im);
     }
 
 private:
-    void run(const std::complex<double>* in, std::size_t stride, std::complex<double>* out, std::size_t size) const {
+    struct Stage {
+        std::size_t radix = 2;
+        std::size_t part = 1;  // length of each of the transforms that this stage puts together
+        std::vector<double> re;
+        std::vector<double> im;
+    };
+
+    void arrange(const std::vector<std::size_t>& factors, std::size_t level, std::size_t in, std::size_t stride, std::size_t out,
+                 std::size_t size) {
         if (size == 1) {
-            out[0] = in[0];
+            order_[out] = in;
             return;
         }
-        std::size_t p = 2;
-        while (size % p != 0) {
-            ++p;
-        }
-        const std::size_t m = size / p;
-        std::vector<std::complex<double>> part(size);
+        const std::size_t p = factors[level];
         for (std::size_t r = 0; r < p; ++r) {
-            run(in + r * stride, stride * p, part.data() + r * m, m);
-        }
-        const std::size_t step = root_.size() / size;
-        for (std::size_t k = 0; k < size; ++k) {
-            std::complex<double> sum = part[k % m];
-            for (std::size_t r = 1; r < p; ++r) {
-                sum += part[r * m + k % m] * root_[(r * k % size) * step];
-            }
-            out[k] = sum;
+            arrange(factors, level + 1, in + r * stride, stride * p, out + r * (size / p), size / p);
         }
     }
 
-    std::vector<std::complex<double>> root_;
+    std::size_t size_;
+    std::vector<std::size_t> order_;
+    std::vector<Stage> stages_;
 };
 
 // DCT-IV of an even length M: out[k] = sum over n of in[n] * cos(pi/M * (n + 1/2) * (k + 1/2)), with an FFT of M/2.
@@ -81,16 +141,19 @@ public:
             after_[n] = std::polar(1.0, -kPi * static_cast<double>(n) / m);
         }
     }
+    // M is at most 2 * Fft::kLargest.
     void operator()(const double* in, double* out) const {
-        std::vector<std::complex<double>> v(size_ / 2);
+        std::array<std::array<double, Fft::kLargest>, 4> v;
         for (std::size_t n = 0; n < size_ / 2; ++n) {
-            v[n] = std::complex<double>(in[2 * n], in[size_ - 1 - 2 * n]) * before_[n];
+            const double a = in[2 * n];
+            const double b = in[size_ - 1 - 2 * n];
+            v[0][n] = a * before_[n].real() - b * before_[n].imag();
+            v[1][n] = a * before_[n].imag() + b * before_[n].real();
         }
-        const std::vector<std::complex<double>> f = fft_(v);
+        fft_(v[0].data(), v[1].data(), v[2].data(), v[3].data());
         for (std::size_t k = 0; k < size_ / 2; ++k) {
-            const std::complex<double> w = f[k] * after_[k];
-            out[2 * k] = w.real();
-            out[size_ - 1 - 2 * k] = -w.imag();
+            out[2 * k] = v[2][k] * after_[k].real() - v[3][k] * after_[k].imag();
+            out[size_ - 1 - 2 * k] = -(v[2][k] * after_[k].imag() + v[3][k] * after_[k].real());
         }
     }
 
@@ -143,7 +206,7 @@ public:
     explicit Mdct(std::size_t size) : size_(size), dct_(size) {}
     void forward(const double* x, double* out) const {
         const std::size_t h = size_ / 2;
-        std::vector<double> u(size_);
+        std::array<double, 2 * Fft::kLargest> u;
         for (std::size_t n = 0; n < h; ++n) {
             u[n] = -x[3 * h - 1 - n] - x[3 * h + n];
             u[h + n] = x[n] - x[size_ - 1 - n];
@@ -222,6 +285,32 @@ inline std::vector<double> short_window(std::size_t index, WindowShape previous,
     return w;
 }
 
+// The same windows worked out once for every sequence and pair of shapes; all encoders of a program share them.
+struct Windows {
+    std::array<std::vector<double>, 16> longs;  // sequence * 4 + previous * 2 + shape
+    std::array<std::vector<double>, 8> shorts;  // (first block ? 0 : 4) + previous * 2 + shape
+    Windows() {
+        for (unsigned i = 0; i < 16; ++i) {
+            longs[i] = long_window(static_cast<WindowSequence>(i / 4), static_cast<WindowShape>((i / 2) % 2),
+                                   static_cast<WindowShape>(i % 2));
+        }
+        for (unsigned i = 0; i < 8; ++i) {
+            shorts[i] = short_window(i / 4, static_cast<WindowShape>((i / 2) % 2), static_cast<WindowShape>(i % 2));
+        }
+    }
+    const std::vector<double>& of_long(WindowSequence sequence, WindowShape previous, WindowShape shape) const {
+        return longs[static_cast<unsigned>(sequence) * 4 + static_cast<unsigned>(previous) * 2 + static_cast<unsigned>(shape)];
+    }
+    const std::vector<double>& of_short(std::size_t index, WindowShape previous, WindowShape shape) const {
+        return shorts[(index == 0 ? 0 : 4) + static_cast<unsigned>(previous) * 2 + static_cast<unsigned>(shape)];
+    }
+};
+
+inline const Windows& windows() {
+    static const Windows all;
+    return all;
+}
+
 }  // namespace detail
 
 // The forward filter bank of one channel. Give it the 960 new samples; it returns the 960 coefficients of the block made of
@@ -233,22 +322,23 @@ public:
         if (samples.size() != kFrameSamples) {
             return {};
         }
-        std::vector<double> block(previous_);
-        block.insert(block.end(), samples.begin(), samples.end());
+        std::array<double, 2 * kFrameSamples> block;
+        std::copy(previous_.begin(), previous_.end(), block.begin());
+        std::copy(samples.begin(), samples.end(), block.begin() + kFrameSamples);
         std::vector<double> out(kFrameSamples);
         const detail::Tables& t = detail::tables();
         if (sequence == WindowSequence::EightShort) {
             constexpr std::size_t offset = (kFrameSamples - kShortSamples) / 2;
             for (std::size_t i = 0; i < kShortWindows; ++i) {
-                const std::vector<double> w = detail::short_window(i, shape_, shape);
-                std::vector<double> z(2 * kShortSamples);
+                const std::vector<double>& w = detail::windows().of_short(i, shape_, shape);
+                std::array<double, 2 * kShortSamples> z;
                 for (std::size_t n = 0; n < z.size(); ++n) {
                     z[n] = block[offset + i * kShortSamples + n] * w[n];
                 }
                 t.short_transform.forward(z.data(), out.data() + i * kShortSamples);
             }
         } else {
-            const std::vector<double> w = detail::long_window(sequence, shape_, shape);
+            const std::vector<double>& w = detail::windows().of_long(sequence, shape_, shape);
             for (std::size_t n = 0; n < block.size(); ++n) {
                 block[n] *= w[n];
             }

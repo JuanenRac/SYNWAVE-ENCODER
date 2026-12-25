@@ -77,12 +77,20 @@ inline std::size_t au_payload_bytes(const AudioParams& p, unsigned bitrate_kbps)
 
 // CRC of an access unit: polynomial x16 + x12 + x5 + 1, register starting at all ones, result inverted.
 inline std::uint16_t au_crc(const std::uint8_t* data, std::size_t size) {
+    static constexpr std::array<std::uint16_t, 256> table = [] {
+        std::array<std::uint16_t, 256> out{};
+        for (unsigned i = 0; i < 256; ++i) {
+            unsigned crc = i << 8;
+            for (int bit = 0; bit < 8; ++bit) {
+                crc = (crc & 0x8000) != 0 ? (crc << 1) ^ 0x1021 : crc << 1;
+            }
+            out[i] = static_cast<std::uint16_t>(crc);
+        }
+        return out;
+    }();
     std::uint16_t crc = 0xFFFF;
     for (std::size_t i = 0; i < size; ++i) {
-        crc = static_cast<std::uint16_t>(crc ^ (data[i] << 8));
-        for (int bit = 0; bit < 8; ++bit) {
-            crc = static_cast<std::uint16_t>((crc & 0x8000) != 0 ? (crc << 1) ^ 0x1021 : crc << 1);
-        }
+        crc = static_cast<std::uint16_t>((crc << 8) ^ table[((crc >> 8) ^ data[i]) & 0xFF]);
     }
     return static_cast<std::uint16_t>(~crc);
 }
@@ -133,18 +141,31 @@ constexpr std::array<std::uint8_t, kRsParity + 1> generator() {
     return g;
 }
 
+// Each feedback byte times the generator, without its first coefficient.
+constexpr std::array<std::array<std::uint8_t, kRsParity>, 256> generator_products() {
+    constexpr std::array<std::uint8_t, kRsParity + 1> g = generator();
+    std::array<std::array<std::uint8_t, kRsParity>, 256> out{};
+    for (unsigned value = 0; value < 256; ++value) {
+        for (std::size_t i = 0; i < kRsParity; ++i) {
+            out[value][i] = multiply(static_cast<std::uint8_t>(value), g[i + 1]);
+        }
+    }
+    return out;
+}
+
+inline constexpr auto kGeneratorProducts = generator_products();
+
 }  // namespace detail
 
 // The 10 check bytes of 110 data bytes (systematic RS(120, 110), a shortened RS(255, 245)).
 inline std::array<std::uint8_t, kRsParity> rs_parity(const std::array<std::uint8_t, kRsData>& data) {
-    constexpr std::array<std::uint8_t, kRsParity + 1> g = detail::generator();
     std::array<std::uint8_t, kRsParity> rest{};
     for (const std::uint8_t byte : data) {
-        const std::uint8_t feedback = static_cast<std::uint8_t>(byte ^ rest[0]);
+        const auto& product = detail::kGeneratorProducts[static_cast<std::uint8_t>(byte ^ rest[0])];
         for (std::size_t i = 0; i + 1 < kRsParity; ++i) {
-            rest[i] = static_cast<std::uint8_t>(rest[i + 1] ^ detail::multiply(feedback, g[i + 1]));
+            rest[i] = static_cast<std::uint8_t>(rest[i + 1] ^ product[i]);
         }
-        rest[kRsParity - 1] = detail::multiply(feedback, g[kRsParity]);
+        rest[kRsParity - 1] = product[kRsParity - 1];
     }
     return rest;
 }

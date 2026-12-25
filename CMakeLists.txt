@@ -41,6 +41,12 @@ target_compile_definitions(test_codec PRIVATE SYNWAVE_ENCODER_EXAMPLE_CODEC="${C
 synwave_test(test_front_end_limits)
 synwave_test(test_dab_limits)
 
+# The inner loops of the codecs are written to be turned into vector instructions, which GCC and Clang do at -O3; the flag
+# that lets square roots and the like be instructions changes no result (nothing here reads errno after them).
+if(NOT MSVC)
+  set(SYNWAVE_CODEC_OPTIMISE -O3 -fno-math-errno)
+endif()
+
 # The FM audio processor. Its tests run a good deal of audio, so they are optimised even in a Debug build.
 synwave_test(test_processor_filters)
 synwave_test(test_processor_settings)
@@ -71,12 +77,12 @@ target_include_directories(synwave-mp2enc PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}/i
 add_executable(synwave-aacenc tools/synwave_aacenc.cpp)
 target_include_directories(synwave-aacenc PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}/include")
 if(NOT MSVC)
-  target_compile_options(synwave-aacenc PRIVATE -O2)
-  target_compile_options(test_aac_encoder PRIVATE -O2)
-  target_compile_options(test_sbr_encoder PRIVATE -O2)
-  target_compile_options(test_ps_encoder PRIVATE -O2)
-  target_compile_options(synwave-mp2enc PRIVATE -O2)
-  target_compile_options(test_mp2_encoder PRIVATE -O2)
+  target_compile_options(synwave-aacenc PRIVATE ${SYNWAVE_CODEC_OPTIMISE})
+  target_compile_options(test_aac_encoder PRIVATE ${SYNWAVE_CODEC_OPTIMISE})
+  target_compile_options(test_sbr_encoder PRIVATE ${SYNWAVE_CODEC_OPTIMISE})
+  target_compile_options(test_ps_encoder PRIVATE ${SYNWAVE_CODEC_OPTIMISE})
+  target_compile_options(synwave-mp2enc PRIVATE ${SYNWAVE_CODEC_OPTIMISE})
+  target_compile_options(test_mp2_encoder PRIVATE ${SYNWAVE_CODEC_OPTIMISE})
 endif()
 synwave_test(test_external_encoder)
 target_compile_definitions(test_external_encoder PRIVATE
@@ -93,9 +99,9 @@ synwave_test(test_live_inputs)
 add_test(NAME encoderd_example
          COMMAND synwave-encoderd --config "${CMAKE_CURRENT_SOURCE_DIR}/docs/examples/encoderd.conf" --check)
 if(NOT MSVC)
-  target_compile_options(synwave-encoderd PRIVATE -O2)
-  target_compile_options(test_service PRIVATE -O2)
-  target_compile_options(test_live_inputs PRIVATE -O2)
+  target_compile_options(synwave-encoderd PRIVATE ${SYNWAVE_CODEC_OPTIMISE})
+  target_compile_options(test_service PRIVATE ${SYNWAVE_CODEC_OPTIMISE})
+  target_compile_options(test_live_inputs PRIVATE ${SYNWAVE_CODEC_OPTIMISE})
 endif()
 if(WIN32)
   target_link_libraries(synwave-encoderd PRIVATE ws2_32)
