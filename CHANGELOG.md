@@ -4,6 +4,11 @@ All notable changes to this project are documented here.
 
 ## [Unreleased]
 
+- Audio inputs `gst:` (GStreamer pipeline or address), `vlc:` (anything VLC plays) and `jack:` (JACK client), through the programs of those projects; none is contained or linked.
+- A loaded computer: `command:` and `vlc:` inputs are now prefilled with 200 ms (`_prefill = off` for the behaviour before) and `tcp:` can be (`_prefill = on`), the pipe from a program holds some seconds of audio and `arecord` keeps half a second instead of 200 ms.
+- `sbr_header_once = on` (`--sbr-header-once on`), off unless asked for: SBR and parametric stereo headers in the first access unit of a super frame only.
+- CI compares quality, processor time and memory with ODR-AudioEnc on x86-64 and ARM64 (`tools/odr_bench.py`), tries the new inputs with their real programs (`tools/input_check.py`) and counts the gaps of a late program (`tools/load_check.py`).
+
 ## [0.0.7] - Faster encoding, better quality options and programme data
 
 - Several data sub-fields in one X-PAD field: `subfields = 1` to `4` in `pad.conf` (1, the factory value, keeps the output as it was). Variable size X-PAD only.

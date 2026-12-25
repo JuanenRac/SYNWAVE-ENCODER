@@ -56,17 +56,20 @@ inline int nearest_step(double value, const std::array<double, N>& steps) {
     return static_cast<int>(best);
 }
 
-// The parametric stereo data of one frame: header, one envelope, both sets of parameters coded along frequency.
-inline aac::BitWriter data_of(const Parameters& p) {
+// The parametric stereo data of one frame: header, one envelope, both sets of parameters coded along frequency. Without
+// `with_header` the decoder keeps the settings of the header before.
+inline aac::BitWriter data_of(const Parameters& p, bool with_header = true) {
     aac::BitWriter w;
-    w.put(1, 1);  // enable_ps_header
-    w.put(1, 1);  // enable_iid
-    const unsigned mode = p.bands == kFineParameterBands ? 1U : 0U;
-    w.put(mode, 3);  // iid_mode: ten or twenty bands, coarse steps
-    w.put(1, 1);     // enable_icc
-    w.put(mode, 3);  // icc_mode: the same bands, mixing procedure A
     const bool phase = p.phase && p.bands == kFineParameterBands;
-    w.put(phase ? 1U : 0U, 1);  // enable_ext
+    w.put(with_header ? 1U : 0U, 1);  // enable_ps_header
+    if (with_header) {
+        w.put(1, 1);  // enable_iid
+        const unsigned mode = p.bands == kFineParameterBands ? 1U : 0U;
+        w.put(mode, 3);  // iid_mode: ten or twenty bands, coarse steps
+        w.put(1, 1);     // enable_icc
+        w.put(mode, 3);  // icc_mode: the same bands, mixing procedure A
+        w.put(phase ? 1U : 0U, 1);  // enable_ext
+    }
     w.put(0, 1);  // frame_class: fixed borders
     w.put(1, 2);  // num_env_idx: one envelope
     w.put(0, 1);  // iid_dt: along frequency

@@ -192,6 +192,8 @@ inline std::string parse_config(std::string_view source, Config& config) {
             ok = text::to_bool(value, c.tools.harmonics);
         } else if (key == "sbr_transients") {
             ok = text::to_bool(value, c.tools.transients);
+        } else if (key == "sbr_header_once") {
+            ok = text::to_bool(value, c.tools.header_once);
         } else if (key == "sbr_coupling") {
             ok = text::to_bool(value, c.tools.coupling);
         } else if (key == "ps") {
@@ -273,6 +275,9 @@ inline std::string parse_config(std::string_view source, Config& config) {
         } else if (in != nullptr && option == "_drift") {
             ok = value == "auto" || value == "on" || value == "off";
             in->drift = value == "on" ? input::Drift::On : value == "off" ? input::Drift::Off : input::Drift::Auto;
+        } else if (in != nullptr && option == "_prefill") {
+            ok = value == "auto" || value == "on" || value == "off";
+            in->prefill = value == "on" ? input::Drift::On : value == "off" ? input::Drift::Off : input::Drift::Auto;
         } else if (in != nullptr && option == "_buffer_ms") {
             ok = text::to_unsigned(value, 10, 2000UL, whole) && (whole == 0 || whole >= 20);
             in->buffer_ms = static_cast<unsigned>(whole);
@@ -374,12 +379,12 @@ inline std::string parse_config(std::string_view source, Config& config) {
         return "sbr needs source = aac";
     }
     if (c.source != Source::Aac && (c.tools.tns || c.tools.harmonics || c.tools.transients || c.tools.coupling ||
-                                     c.tools.phase)) {
-        return "tns, sbr_harmonics, sbr_transients, sbr_coupling and ps_phase need source = aac";
+                                     c.tools.phase || c.tools.header_once)) {
+        return "tns, sbr_harmonics, sbr_transients, sbr_coupling, sbr_header_once and ps_phase need source = aac";
     }
     const bool high_band = c.sbr || c.bitrate_kbps <= dabplus::kSbrAlwaysKbps;
-    if (!high_band && (c.tools.harmonics || c.tools.transients || c.tools.coupling)) {
-        return "sbr_harmonics, sbr_transients and sbr_coupling need sbr = on (or 48 kbit/s or less)";
+    if (!high_band && (c.tools.harmonics || c.tools.transients || c.tools.coupling || c.tools.header_once)) {
+        return "sbr_harmonics, sbr_transients, sbr_coupling and sbr_header_once need sbr = on (or 48 kbit/s or less)";
     }
     if (c.tools.phase && !c.ps) {
         return "ps_phase needs ps = on";
@@ -718,6 +723,9 @@ private:
         out << "{\"kind\":\"" << source->kind_name() << "\",\"starved_frames\":" << source->starved()
             << ",\"lost_packets\":" << source->lost_packets() << ",\"dropped_bytes\":" << source->dropped_bytes()
             << ",\"restarts\":" << source->restarts();
+        if (source->prefilled()) {
+            out << ",\"underruns\":" << source->underruns();
+        }
         if (const input::LiveBuffer* live = source->live()) {
             out << ",\"drift_ppm\":" << live->ppm() << ",\"buffer_ms\":" << live->level_ms() << ",\"underruns\":" << live->underruns()
                 << ",\"overruns\":" << live->overruns() << ",\"drift_alarm\":" << (live->drift_alarm() ? "true" : "false");

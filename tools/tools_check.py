@@ -246,6 +246,20 @@ def check_phase(encoder, folder, rows, failures):
                 failures.append("ps-phase %.0f Hz %d: the angle between the sides is %.0f degrees" % (hz, bitrate, on[0]))
 
 
+def check_header_once(encoder, folder, rows, failures):
+    """The headers in the first access unit only: the decoder keeps them, and nothing gets worse."""
+    x, _ = bursts(3.0)
+    stereo = np.stack([x, 0.6 * np.roll(x, 3000)], 1)
+    for label, bitrate, tools in (("headers once, HE-AAC", 48, ()), ("headers once, HE-AAC v2", 32, ("ps",))):
+        got = []
+        for extra in ((), ("sbr-header-once",)):
+            decoded, speed = code(encoder, stereo, bitrate, True, tools + extra, folder)
+            got.append((distance(*align(stereo, decoded)), speed))
+        rows.append("| %s, %d | %.2f dB | %.2f dB | %.0f / %.0f |" % (label, bitrate, got[0][0], got[1][0], got[0][1], got[1][1]))
+        if got[1][0] > got[0][0] + 0.3:
+            failures.append("%s: %.2f dB with the headers once, %.2f without" % (label, got[1][0], got[0][0]))
+
+
 def main():
     parser = argparse.ArgumentParser()
     parser.add_argument("encoder")
@@ -255,7 +269,7 @@ def main():
     failures = []
     with tempfile.TemporaryDirectory() as name:
         folder = pathlib.Path(name)
-        for check in (check_tns, check_harmonics, check_transients, check_coupling, check_phase):
+        for check in (check_tns, check_harmonics, check_transients, check_coupling, check_phase, check_header_once):
             check(args.encoder, folder, rows, failures)
         # All of them together must decode at every rate.
         x, _ = bursts(2.0)

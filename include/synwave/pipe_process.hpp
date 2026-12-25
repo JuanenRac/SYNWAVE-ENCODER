@@ -83,6 +83,11 @@ public:
         from_ = out[0];
         fcntl(to_, F_SETFL, fcntl(to_, F_GETFL, 0) | O_NONBLOCK);
         fcntl(from_, F_SETFL, fcntl(from_, F_GETFL, 0) | O_NONBLOCK);
+#ifdef F_SETPIPE_SZ
+        // Some seconds of audio instead of a third of one: a service that comes late on a loaded computer does not hold the
+        // program back, and a sound card behind it does not overrun. The system may refuse it; the small pipe then stays.
+        fcntl(from_, F_SETPIPE_SZ, 1 << 20);
+#endif
         return std::string();
     }
 

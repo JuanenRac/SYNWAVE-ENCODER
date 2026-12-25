@@ -15,6 +15,7 @@ struct CodingTools {
     bool transients = false;  // SBR: a time grid with a border at the attack
     bool coupling = false;    // SBR: the two channels of a pair as a level and a balance
     bool phase = false;       // parametric stereo: the phases between the sides in the low bands
+    bool header_once = false;  // SBR and parametric stereo headers in the first access unit of a super frame only
 };
 
 }  // namespace synwave::encoder

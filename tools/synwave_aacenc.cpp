@@ -6,6 +6,7 @@
 // DAB+ audio super frames from raw PCM with SYNWAVE's own AAC LC encoder, offline.
 //   synwave-aacenc --bitrate 128 [--rate 48000|32000] [--channels 2] [--mode M] [--sbr on [--ps on]] --in pcm_s16le.raw
 //                  [--psy-model improved|classic|tuned] [--tns on] [--sbr-harmonics on] [--sbr-transients on] [--sbr-coupling on] [--ps-phase on]
+//                  [--sbr-header-once on]
 //                  [--out programme.dabp] [--loas units.loas]
 // --channels is that of the input (1 to 8; more than two are mixed down), --mode that of the programme: mono, stereo (the
 // sides apart), joint_stereo (sum and difference where cheaper; the default for two channels) or parametric_stereo. The
@@ -107,6 +108,8 @@ int main(int argc, char** argv) {
             tools.harmonics = value == "on";
         } else if (key == "--sbr-transients" && (value == "on" || value == "off")) {
             tools.transients = value == "on";
+        } else if (key == "--sbr-header-once" && (value == "on" || value == "off")) {
+            tools.header_once = value == "on";
         } else if (key == "--sbr-coupling" && (value == "on" || value == "off")) {
             tools.coupling = value == "on";
         } else if (key == "--sbr" && (value == "on" || value == "off")) {

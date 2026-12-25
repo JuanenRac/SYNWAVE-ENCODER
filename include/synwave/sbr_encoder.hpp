@@ -743,22 +743,25 @@ inline void write_noise(aac::BitWriter& w, const ChannelData& d, bool balance = 
 
 }  // namespace detail
 
-// The whole fill element of one access unit: header and data for one channel element of one or two channels. Every access
-// unit carries the header, so a receiver can start at any super frame.
+// The whole fill element of one access unit: header and data for one channel element of one or two channels. With
+// `with_header` false the decoder keeps the header it has; the first access unit of a super frame always carries it, so a
+// receiver can start at any super frame.
 // `ps`, when not null, is parametric stereo data (ps_encoder.hpp), carried as the extended data of a single channel.
 // `coupled`: the two channels are a level and a balance (couple()) with one grid and one inverse filtering.
 inline aac::BitWriter fill_element(const Header& header, const std::vector<ChannelData>& channels, const aac::BitWriter* ps = nullptr,
-                                   bool coupled = false) {
+                                   bool coupled = false, bool with_header = true) {
     coupled = coupled && channels.size() == 2;
     aac::BitWriter data;
-    data.put(1, 1);  // bs_header_flag
-    data.put(0, 1);  // bs_amp_res: 1.5 dB
-    data.put(header.start_freq, 4);
-    data.put(header.stop_freq, 4);
-    data.put(0, 3);  // bs_xover_band
-    data.put(0, 2);  // reserved
-    data.put(0, 1);  // bs_header_extra_1: the default scale
-    data.put(0, 1);  // bs_header_extra_2: the default limiter and smoothing
+    data.put(with_header ? 1U : 0U, 1);  // bs_header_flag
+    if (with_header) {
+        data.put(0, 1);  // bs_amp_res: 1.5 dB
+        data.put(header.start_freq, 4);
+        data.put(header.stop_freq, 4);
+        data.put(0, 3);  // bs_xover_band
+        data.put(0, 2);  // reserved
+        data.put(0, 1);  // bs_header_extra_1: the default scale
+        data.put(0, 1);  // bs_header_extra_2: the default limiter and smoothing
+    }
     data.put(0, 1);  // bs_data_extra
     if (channels.size() == 2) {
         data.put(coupled ? 1U : 0U, 1);  // bs_coupling
@@ -874,7 +877,7 @@ public:
 
     // `pcm` holds kFrame samples per channel, interleaved. `core` receives kCoreFrame per channel, interleaved; the return
     // value is the fill element that describes the frame the decoder plays with them.
-    aac::BitWriter process(const float* pcm, float* core, const aac::BitWriter* ps = nullptr) {
+    aac::BitWriter process(const float* pcm, float* core, const aac::BitWriter* ps = nullptr, bool with_header = true) {
         std::vector<ChannelData> data;
         std::array<float, kFrame> one{};
         std::array<float, kCoreFrame> half{};
@@ -897,9 +900,9 @@ public:
                 const std::size_t lead = data[1].envelopes > data[0].envelopes ? 1 : 0;
                 data[1 - lead] = analysers_[1 - lead].follow(data[lead], bands_, bank_, tuned_, tools_);
             }
-            return fill_element(header_, couple(data, {&analysers_[0], &analysers_[1]}, bank_, tuned_), ps, true);
+            return fill_element(header_, couple(data, {&analysers_[0], &analysers_[1]}, bank_, tuned_), ps, true, with_header);
         }
-        return fill_element(header_, data, ps);
+        return fill_element(header_, data, ps, false, with_header);
     }
 
 private:

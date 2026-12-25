@@ -250,6 +250,14 @@ ours (`tools/mode_check.py`). The tools take 1 to 8 input channels; the service 
 `dab_input_downmix = on` (or `fm_input_downmix`), which mixes them down to stereo after ITU-R BS.775 and leaves the LFE
 channel out.
 
+## Headers once in a super frame
+
+`sbr_header_once` (`--sbr-header-once on`), off unless asked for, writes the SBR header, and that of parametric stereo, in the first access unit of each super frame only. A receiver still starts at any super frame. It saves 16 bits (25 with parametric stereo) in each further access unit, which go to the audio.
+
+## Beside ODR-AudioEnc
+
+`tools/odr_bench.py` codes the same signals with SYNWAVE and with ODR-AudioEnc (FDK AAC for DAB+, its Layer II library for DAB), decodes both with the same decoders and reports the spectral distance, the error of left against right, processor time and peak memory, on x86-64 and ARM64. ODR-AudioEnc is built by the "AAC encoder" workflow as a test program; nothing of it is part of SYNWAVE. The workflow summary has the figures.
+
 ## What is still missing
 
 - HE-AAC: tuning by listening (the optional tools included) and coding along time.

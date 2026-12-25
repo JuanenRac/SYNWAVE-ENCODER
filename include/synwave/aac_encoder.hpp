@@ -1030,6 +1030,7 @@ public:
             return sbr ? "the bit rate is too low for HE-AAC" : "the bit rate is too low for AAC without SBR";
         }
         sbr_ = std::move(high);
+        header_once_ = tools.header_once;
         // The tuned model has the down-mix that keeps opposite phase and, from 40 kbit/s up, twenty bands.
         ps_ = ps ? std::make_unique<ps::Encoder>(tuned && bitrate_kbps >= 40 ? ps::kFineParameterBands : ps::kParameterBands, tuned,
                                                   tools.phase)
@@ -1059,10 +1060,10 @@ public:
                 std::array<float, sbr::kFrame> mono{};
                 BitWriter stereo;
                 if (ps_) {
-                    stereo = ps::data_of(ps_->process(input, mono.data()));
+                    stereo = ps::data_of(ps_->process(input, mono.data()), !header_once_ || i == 0);
                     input = mono.data();
                 }
-                BitWriter extension = sbr_->process(input, core.data(), ps_ ? &stereo : nullptr);
+                BitWriter extension = sbr_->process(input, core.data(), ps_ ? &stereo : nullptr, !header_once_ || i == 0);
                 frames.push_back(encoder_->analyse(core.data()));
                 frames.back().extension = std::move(extension);
             } else {
@@ -1091,6 +1092,7 @@ private:
     std::unique_ptr<sbr::Encoder> sbr_;  // null without SBR
     std::unique_ptr<ps::Encoder> ps_;    // null without parametric stereo
     std::size_t channels_ = 2;           // of the input
+    bool header_once_ = false;
 };
 
 // The encoder behind the codec interface: one access unit of a constant size for each frame.
