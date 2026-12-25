@@ -35,7 +35,7 @@ constexpr const char* kUsage =
     "  mp2-check  --bitrate K --in FILE                      check the headers of Layer II frames\n"
     "DAB+ settings: --rate 48|32 (kHz), --sbr on|off (always on at 48 kbit/s and below), --mono, --ps. Layer II: --rate 48|24, --mono.\n"
     "PAD of silence and pack: --pad FILE (settings and label), --metadata FILE (artist and title of what is playing,\n"
-    "instead of that label), --slides DIR (JPEG and PNG pictures). pack needs access units that leave room for it.\n";
+    "instead of that label), --slides DIR (JPEG and PNG pictures; --slides-fit converts those too large). pack needs access units that leave room for it.\n";
 
 int fail(const std::string& problem) {
     std::fprintf(stderr, "synwave-dabframes: %s\n", problem.c_str());
@@ -89,7 +89,7 @@ std::string prepare_pad(std::map<std::string, std::string>& options, pad::PadSch
         problem = schedule.label().set_message(message);
     }
     if (problem.empty() && options.count("--slides") != 0) {
-        problem = pad::queue_pictures(options["--slides"], schedule, pictures);
+        problem = pad::queue_pictures(options["--slides"], schedule, pictures, options.count("--slides-fit") != 0);
     }
     return problem;
 }
@@ -111,6 +111,8 @@ int main(int argc, char** argv) {
             mono = true;
         } else if (name == "--ps") {
             ps = true;
+        } else if (name == "--slides-fit") {
+            options[name] = "on";
         } else if ((name == "--bitrate" || name == "--superframes" || name == "--frames" || name == "--in" || name == "--out" ||
                     name == "--rate" || name == "--sbr" || name == "--room" || name == "--pad" || name == "--metadata" ||
                     name == "--slides") &&

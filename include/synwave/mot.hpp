@@ -193,16 +193,41 @@ public:
 
     std::size_t pending_groups() const { return groups_.size(); }
 
-    // The next PAD field, empty when there is nothing to send.
-    std::vector<std::uint8_t> next_pad_field() {
+    // The next PAD field, empty when there is nothing to send. `limit` caps the number of sub-fields below that of the
+    // settings, for a frame or access unit that has less room.
+    std::vector<std::uint8_t> next_pad_field(unsigned limit = kMaxSubfields) {
+        const unsigned count = settings_.xpad == XPad::Short ? 1U : std::min(settings_.subfields, limit);
+        if (count == 0) {
+            return {};
+        }
+        if (settings_.xpad == XPad::Short) {
+            return label_.next_pad_field();  // short X-PAD carries the label only
+        }
+        std::vector<SubField> subfields;
+        for (unsigned i = 0; i < count; ++i) {
+            SubField subfield = next_subfield();
+            if (subfield.bytes.empty()) {
+                break;
+            }
+            subfields.push_back(std::move(subfield));
+            if (groups_.empty() && label_.at_cycle_start()) {
+                break;  // the label went whole and no picture waits: it is not repeated within one field
+            }
+        }
+        return variable_pad_field(subfields);
+    }
+
+private:
+    // The label while its turn lasts, else the data groups of the slideshow.
+    SubField next_subfield() {
         if (in_label_ || groups_.empty()) {
-            std::vector<std::uint8_t> field = label_.next_pad_field();
-            if (!field.empty()) {
+            SubField subfield = label_.next_subfield();
+            if (!subfield.bytes.empty()) {
                 in_label_ = !label_.at_cycle_start() || groups_.empty();
-                return field;
+                return subfield;
             }
             if (groups_.empty()) {
-                return field;
+                return subfield;
             }
             in_label_ = false;
         }
@@ -211,24 +236,21 @@ public:
         constexpr unsigned sizes[] = {4, 6, 8, 12, 16, 24, 32, 48};
         const unsigned room = indicator ? 4 : settings_.subfield_bytes;
         const unsigned code = static_cast<unsigned>(std::find(std::begin(sizes), std::end(sizes), room) - std::begin(sizes));
-        std::vector<std::uint8_t> field = {static_cast<std::uint8_t>((code << 5) | (offset_ == 0 ? group.start : group.continuation)), 0};
+        SubField out;
+        out.indicator = static_cast<std::uint8_t>((code << 5) | (offset_ == 0 ? group.start : group.continuation));
         const std::size_t take = std::min<std::size_t>(room, group.bytes.size() - offset_);
         const auto from = group.bytes.begin() + static_cast<std::ptrdiff_t>(offset_);
-        field.insert(field.end(), from, from + static_cast<std::ptrdiff_t>(take));
-        field.insert(field.end(), room - take, 0);
+        out.bytes.assign(from, from + static_cast<std::ptrdiff_t>(take));
+        out.bytes.resize(room, 0);
         offset_ += take;
         if (offset_ == group.bytes.size()) {
             offset_ = 0;
             groups_.pop_front();
             in_label_ = !indicator;  // the length indicator stays with its data group
         }
-        std::reverse(field.begin(), field.end());
-        field.push_back(0x20);  // F-PAD: variable size X-PAD
-        field.push_back(0x02);  // contents indicator present
-        return field;
+        return out;
     }
 
-private:
     PadSettings settings_;
     Inserter label_;
     std::deque<PadGroup> groups_;

@@ -5,13 +5,15 @@
 // =============================================================================
 // DAB+ audio super frames from raw PCM with SYNWAVE's own AAC LC encoder, offline.
 //   synwave-aacenc --bitrate 128 [--rate 48000|32000] [--channels 2] [--mode M] [--sbr on [--ps on]] --in pcm_s16le.raw
-//                  [--psy-model improved|classic|tuned] [--out programme.dabp] [--loas units.loas]
+//                  [--psy-model improved|classic|tuned] [--tns on] [--sbr-harmonics on] [--sbr-transients on] [--sbr-coupling on] [--ps-phase on]
+//                  [--out programme.dabp] [--loas units.loas]
 // --channels is that of the input (1 to 8; more than two are mixed down), --mode that of the programme: mono, stereo (the
 // sides apart), joint_stereo (sum and difference where cheaper; the default for two channels) or parametric_stereo. The
 // input samples are at the rate of --rate, or at that of --input-rate (8000 to 192000), from which they are converted.
 // --loas writes the same access units in a LATM/LOAS stream, which ordinary AAC decoders read (used to check the encoder).
 // --sbr on codes HE-AAC (off unless given above 48 kbit/s, always used at 48 and below), --ps on with it HE-AAC v2
-// (parametric stereo, two channels only). --loas is for AAC LC only.
+// (parametric stereo, two channels only). --loas is for AAC LC only. --tns, --sbr-harmonics, --sbr-transients and
+// --sbr-coupling (and, with --ps on, --ps-phase) are the further tools of synwave/coding_tools.hpp, off unless set to on.
 
 #include <algorithm>
 #include <chrono>
@@ -81,6 +83,7 @@ int main(int argc, char** argv) {
     bool ps = false;
     bool improved = true;
     bool tuned = false;
+    enc::CodingTools tools;
     for (int i = 1; i + 1 < argc; i += 2) {
         const std::string key = argv[i];
         const std::string value = argv[i + 1];
@@ -96,6 +99,16 @@ int main(int argc, char** argv) {
             input_rate = number;
         } else if (key == "--channels") {
             channels = number;
+        } else if (key == "--ps-phase" && (value == "on" || value == "off")) {
+            tools.phase = value == "on";
+        } else if (key == "--tns" && (value == "on" || value == "off")) {
+            tools.tns = value == "on";
+        } else if (key == "--sbr-harmonics" && (value == "on" || value == "off")) {
+            tools.harmonics = value == "on";
+        } else if (key == "--sbr-transients" && (value == "on" || value == "off")) {
+            tools.transients = value == "on";
+        } else if (key == "--sbr-coupling" && (value == "on" || value == "off")) {
+            tools.coupling = value == "on";
         } else if (key == "--sbr" && (value == "on" || value == "off")) {
             sbr = value == "on";
         } else if (key == "--ps" && (value == "on" || value == "off")) {
@@ -150,7 +163,7 @@ int main(int argc, char** argv) {
         return fail("--loas is for AAC LC only");
     }
     enc::aac::SuperFrameEncoder encoder;
-    const std::string problem = encoder.configure(rate, stereo, bitrate, sbr, ps, mid_side, improved, tuned);
+    const std::string problem = encoder.configure(rate, stereo, bitrate, sbr, ps, mid_side, improved, tuned, tools);
     if (!problem.empty()) {
         return fail(problem);
     }

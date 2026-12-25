@@ -3,9 +3,9 @@
 // Copyright (C) 2026 JuanenRac (Electro Hobby 3D) <electrohobby3d@gmail.com>
 // GPL-3.0-or-later - see LICENSE
 // =============================================================================
-// Written by tools/derive_sbr_tables.py - do not edit. Two SBR Huffman code books of ISO/IEC 14496-3 (envelope and
-// noise differences along frequency), established by observing a decoder as a black box; no code of another encoder or
-// decoder was read.
+// Written by tools/derive_sbr_tables.py - do not edit. SBR Huffman code books of ISO/IEC 14496-3 (envelope and noise
+// differences along frequency, and those of the balance of a coupled pair up to the largest one that the encoder
+// sends), established by observing a decoder as a black box; no code of another encoder or decoder was read.
 #pragma once
 
 #include <array>
@@ -44,6 +44,18 @@ inline constexpr std::array<Code, 63> kEnvelopeCoarse = {{
     {0x3ffa, 14}, {0x7ff9, 15}, {0x7ffa, 15}, {0xfff8, 16}, {0xfff9, 16}, {0x1fff6, 17}, {0x1fff7, 17}, {0x3fff5, 18},
     {0x3fff6, 18}, {0x3fff1, 18}, {0xffff8, 20}, {0x7fff1, 19}, {0x7fff2, 19}, {0x7fff3, 19}, {0xffff9, 20}, {0x7fff7, 19},
     {0x7fff4, 19}, {0xffffa, 20}, {0xffffb, 20}, {0xffffc, 20}, {0xffffd, 20}, {0xffffe, 20}, {0xfffff, 20},
+}};
+
+inline constexpr std::array<Code, 25> kBalanceFine = {{
+    {0x3ffe2, 18}, {0x3ffef, 18}, {0x3fff0, 18}, {0xfff7, 16}, {0x1fff0, 17}, {0x3ffc, 14}, {0x7fe, 11}, {0x7fc, 11},
+    {0xfe, 8}, {0x7e, 7}, {0xe, 4}, {0x2, 2}, {0x0, 1}, {0x6, 3}, {0x1e, 5}, {0x3e, 6},
+    {0x1fe, 9}, {0x7fd, 11}, {0xffe, 12}, {0x7ffa, 15}, {0xfff6, 16}, {0x3fff1, 18}, {0x3fff2, 18}, {0x3fff3, 18},
+    {0x3fff4, 18},
+}};
+
+inline constexpr std::array<Code, 13> kBalanceCoarse = {{
+    {0x1ff7, 13}, {0x7fc, 11}, {0xfe, 8}, {0x7e, 7}, {0xe, 4}, {0x2, 2}, {0x0, 1}, {0x6, 3},
+    {0x1e, 5}, {0x3e, 6}, {0x1fe, 9}, {0xffa, 12}, {0x1ff6, 13},
 }};
 
 }  // namespace synwave::encoder::sbr::tables

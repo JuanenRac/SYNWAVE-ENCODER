@@ -4,7 +4,7 @@
 # Copyright (C) 2026 JuanenRac (Electro Hobby 3D) <electrohobby3d@gmail.com>
 # GPL-3.0-or-later - see LICENSE
 # =============================================================================
-"""Establishes the two parametric stereo Huffman code books that the encoder uses (ISO/IEC 14496-3, the coarse inter-channel
+"""Establishes the parametric stereo Huffman code books that the encoder uses (ISO/IEC 14496-3, the coarse inter-channel
 intensity differences and the inter-channel coherence, both along frequency) by observing a decoder as a black box.
 
 Access units with a core of noise, SBR data and parametric stereo data are written bit by bit and decoded by the system's
@@ -257,6 +257,81 @@ class Book:
 NOT_YET = object()
 
 
+class PhaseBook:
+    """The code book of the inter-channel phase (`which` 0) or of the overall phase (1) differences along frequency: eight
+    values, steps of 45 degrees, added modulo eight. With level and coherence parameters of no difference, the first difference
+    of the twenty band grid gives every band the same phase, which is read from the two outputs below 420 Hz: left against
+    right, and left against the same without phases."""
+
+    def __init__(self, name, which, iid, icc):
+        self.name = name
+        self.which = which
+        self.iid = iid  # the words of no difference of the two other books
+        self.icc = icc
+        self.zero = None
+        self.reference = None
+
+    def data(self, words):
+        """PS data with ten level and coherence bands and, when `words` is given, the phase extension with its two runs."""
+        head = "1" + "1" + "000" + "1" + "000" + ("0" if words is None else "1")
+        body = "0" + field(1, 2) + "0" + self.iid * BANDS + "0" + self.icc * BANDS
+        if words is not None:
+            extension = "00" + "1" + "0" + words[0] + "0" + words[1] + "0"  # id 0, enabled, both along frequency
+            count = (len(extension) + 7) // 8
+            extension += "0" * (8 * count - len(extension))
+            body += (field(count, 4) if count < 15 else field(15, 4) + field(count - 15, 8)) + extension
+        return head + body
+
+    def low(self, words):
+        pcm = decode(self.data(words), CORES)
+        if pcm is None:
+            return None
+        spectrum, hz = spectra(pcm)
+        return spectrum[(hz >= 90) & (hz < 420)]
+
+    def value(self, words):
+        """The phase of the words, 0 to 7, or None when what is decoded is not one phase."""
+        out = self.low(words)
+        if out is None:
+            return None
+        left = out[:, 0]
+        other = out[:, 1] if self.which == 0 else self.reference[:, 0]
+        cross = np.sum(left * np.conj(other))
+        alike = abs(cross) / np.sqrt(np.sum(np.abs(left) ** 2) * np.sum(np.abs(other) ** 2) + 1e-30)
+        steps = float(np.angle(cross)) / (np.pi / 4)
+        if alike < 0.985 or abs(steps - round(steps)) > 0.1:
+            return None
+        return int(round(steps)) % 8
+
+    def pair(self, word, zero):
+        """The two runs of five differences with `word` first in the run of this book and nothing else."""
+        nothing, mine = "1" * 5, word + zero * 4
+        return (mine, nothing) if self.which == 0 else (nothing, mine)
+
+    def table(self):
+        self.reference = self.low(None)
+        self.zero = "1"  # one bit, checked below as the value 0 of the book
+        found, words = {}, [""]
+        for _ in range(8):
+            longer = []
+            for word in (w + bit for w in words for bit in "01"):
+                value = self.value(self.pair(word, self.zero))
+                if value is None or value in found:
+                    longer.append(word)
+                else:
+                    found[value] = word
+            words = longer
+            if len(found) == 8:
+                break
+            if len(words) > 24:
+                break
+        if sorted(found) != list(range(8)) or found[0] != self.zero:
+            raise RuntimeError("%s: %s" % (self.name, found))
+        if sum(2.0 ** -len(w) for w in found.values()) != 1.0:
+            raise RuntimeError("%s: the code is not complete" % self.name)
+        return [found[d] for d in range(8)]
+
+
 def find_envelope_zero():
     text = (pathlib.Path(__file__).resolve().parent.parent / "include" / "synwave" / "sbr_tables.hpp").read_text(encoding="utf-8")
     return read_table(text, "kEnvelopeFine")[60]
@@ -272,8 +347,8 @@ def header(books):
         "// Copyright (C) 2026 JuanenRac (Electro Hobby 3D) <electrohobby3d@gmail.com>",
         "// GPL-3.0-or-later - see LICENSE",
         "// =============================================================================",
-        "// Written by tools/derive_ps_tables.py - do not edit. Two parametric stereo Huffman code books of ISO/IEC 14496-3",
-        "// (coarse intensity differences and coherence along frequency), established by observing a decoder as a black box; no",
+        "// Written by tools/derive_ps_tables.py - do not edit. Parametric stereo Huffman code books of ISO/IEC 14496-3",
+        "// (coarse intensity differences, coherence and the two phases, all along frequency), established by observing a decoder as a black box; no",
         "// code of another encoder or decoder was read.",
         "#pragma once",
         "",
@@ -300,6 +375,10 @@ def main():
     books = []
     for name, icc in (("kIidCoarse", False), ("kIcc", True)):
         words = Book(name, icc).table()
+        books.append((name, words))
+        print("%s: %d codewords, longest %d" % (name, len(words), max(map(len, words))), flush=True)
+    for name, which in (("kIpd", 0), ("kOpd", 1)):
+        words = PhaseBook(name, which, books[0][1][14], books[1][1][7]).table()
         books.append((name, words))
         print("%s: %d codewords, longest %d" % (name, len(words), max(map(len, words))), flush=True)
     text = header(books)

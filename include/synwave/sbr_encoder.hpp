@@ -14,6 +14,7 @@
 #include <vector>
 
 #include "synwave/aac_stages.hpp"
+#include "synwave/coding_tools.hpp"
 #include "synwave/kernels.hpp"
 #include "synwave/sbr_tables.hpp"
 
@@ -22,8 +23,9 @@ namespace synwave::encoder::sbr {
 // Spectral band replication (HE-AAC) for DAB+ at 48 kHz: the AAC core codes the audio below the crossover at 24 kHz, and this
 // describes the band above it, one SBR frame for each access unit, in a fill element after the channel element. The decoder
 // rebuilds the high band from the low one and gives it the energy and the amount of noise written here. Written from the
-// syntax of ISO/IEC 14496-3; the analysis bank and the estimates are our own. There is no coupling of the two channels
-// and no added sinusoid; parametric stereo is in ps_encoder.hpp. HE-AAC may be covered by patents: see docs/CODEC_STAGES.md.
+// syntax of ISO/IEC 14496-3; the analysis bank and the estimates are our own. Added sinusoids, a time grid that follows an
+// attack and the coupling of two channels are in CodingTools, each off unless asked for; parametric stereo is in
+// ps_encoder.hpp. HE-AAC may be covered by patents: see docs/CODEC_STAGES.md.
 
 constexpr std::size_t kBands = 64;               // of the analysis bank, 375 Hz each
 constexpr std::size_t kColumns = 30;             // of one frame: 15 time slots of 2
@@ -443,14 +445,47 @@ struct ChannelData {
     std::vector<std::vector<int>> envelope;      // energy of each band, in steps of 1.5 dB
     std::vector<std::vector<int>> noise;         // noise floor of each noise band
     std::vector<unsigned> inverse;               // how much the decoder whitens the low band of each noise band
+    std::vector<bool> harmonics;                 // of each band of fine resolution: add a sinusoid; empty for none
+    // The time grid of an attack: borders in slots, 0 first and kSlots last; empty for equal envelopes. `attack` is the
+    // envelope that starts with it.
+    std::vector<unsigned> grid;
+    unsigned attack = 0;
 };
+
+namespace detail {
+
+// The borders of a time grid with one at slot `attack` (1 to 13) and a short envelope from there, in steps that the syntax
+// can write: from the start of the frame when the attack is on an even slot, from its end when it is on an odd one.
+inline std::vector<unsigned> grid_of(unsigned attack) {
+    std::vector<unsigned> steps;  // from the fixed end towards the attack and beyond
+    const bool from_start = attack % 2 == 0;
+    const unsigned first = from_start ? attack : kSlots - (attack + 2 <= kSlots ? attack + 2 : attack);
+    for (unsigned left = first; left > 0;) {
+        const unsigned step = std::min(left, 8U);
+        steps.push_back(step);
+        left -= step;
+    }
+    if (attack + 2 <= kSlots - (from_start ? 2U : 0U)) {
+        steps.push_back(2);
+    }
+    std::vector<unsigned> borders = {from_start ? 0U : static_cast<unsigned>(kSlots)};
+    for (const unsigned step : steps) {
+        borders.push_back(from_start ? borders.back() + step : borders.back() - step);
+    }
+    borders.push_back(from_start ? static_cast<unsigned>(kSlots) : 0U);
+    std::sort(borders.begin(), borders.end());
+    return borders;
+}
+
+}  // namespace detail
 
 // The analysis of one channel. It takes the input frame by frame, remembers enough of it to look back by the delay of the
 // core, and describes the frame that the decoder is about to play.
 class ChannelAnalyser {
 public:
-    // `tuned`: the estimates of the tuned model.
-    ChannelData analyse(const float* pcm, const Bands& bands, const Analysis& bank, bool tuned = false) {
+    // `tuned`: the estimates of the tuned model. Of `tools`, the sinusoids and the time grid are chosen here.
+    ChannelData analyse(const float* pcm, const Bands& bands, const Analysis& bank, bool tuned = false,
+                        const CodingTools& tools = CodingTools{}) {
         std::copy(history_.begin() + static_cast<std::ptrdiff_t>(kFrame), history_.end(), history_.begin());
         for (std::size_t n = 0; n < kFrame; ++n) {
             const float v = pcm[n];
@@ -463,11 +498,38 @@ public:
         for (std::size_t c = 0; c < kColumns; ++c) {
             x.push_back(bank.column(history_.data() + first + 64 * c));
         }
-        return describe(x, bands, bank, tuned);
+        ChannelData out = describe(x, bands, bank, tuned, tools, nullptr);
+        columns_ = std::move(x);
+        return out;
+    }
+
+    // The last analysed frame once more, on the time grid of `like`: the two channels of a coupled pair share one.
+    ChannelData follow(const ChannelData& like, const Bands& bands, const Analysis& bank, bool tuned, const CodingTools& tools) {
+        return describe(columns_, bands, bank, tuned, tools, &like);
+    }
+
+    // Of the last description: the energy of each envelope and band, per subband, and the noise of each noise band over
+    // the rest, as linear values.
+    const std::vector<std::vector<double>>& energies() const { return energies_; }
+    const std::vector<double>& noise_parts() const { return noise_parts_; }
+
+    // The slot of an attack in the high band, or 0: the energy of one slot far above that of the slots before it.
+    static unsigned attack_of(const std::array<double, kSlots>& slots, double before, double quiet) {
+        double earlier = before;
+        double count = 1.0;
+        for (unsigned t = 0; t < kSlots; ++t) {
+            if (t >= 1 && t <= 13 && slots[t] > 6.0 * (earlier / count) + quiet && slots[t] > 4.0 * slots[t - 1] + quiet) {
+                return t;
+            }
+            earlier += slots[t];
+            count += 1.0;
+        }
+        return 0;
     }
 
 private:
-    static ChannelData describe(const std::vector<Analysis::Column>& x, const Bands& bands, const Analysis& bank, bool tuned) {
+    ChannelData describe(const std::vector<Analysis::Column>& x, const Bands& bands, const Analysis& bank, bool tuned,
+                         const CodingTools& tools, const ChannelData* like) {
         ChannelData out;
         // A transient: the high band of one quarter of the frame is far louder than that of the quarter before it.
         const std::array<std::size_t, 5> borders = {0, 8, 16, 24, kColumns};  // columns: slots 0, 4, 8, 12 and 15
@@ -487,27 +549,29 @@ private:
             }
         }
 
-        const std::vector<unsigned>& limits = out.envelopes == 1 ? bands.high : bands.low;
-        for (std::size_t e = 0; e < out.envelopes; ++e) {
-            const std::size_t from = out.envelopes == 1 ? 0 : borders[e];
-            const std::size_t to = out.envelopes == 1 ? kColumns : borders[e + 1];
-            std::vector<int> values;
-            for (std::size_t b = 0; b + 1 < limits.size(); ++b) {
-                double energy = 0.0;
-                for (std::size_t c = from; c < to; ++c) {
-                    for (unsigned k = limits[b]; k < limits[b + 1]; ++k) {
-                        energy += std::norm(x[c][k]);
+        if (like != nullptr) {
+            out.envelopes = like->envelopes;
+            out.grid = like->grid;
+            out.attack = like->attack;
+        } else if (tools.transients) {
+            std::array<double, kSlots> slots{};
+            for (std::size_t t = 0; t < kSlots; ++t) {
+                for (std::size_t c = 2 * t; c < 2 * t + 2; ++c) {
+                    for (std::size_t k = bands.high.front(); k < bands.high.back(); ++k) {
+                        slots[t] += std::norm(x[c][k]);
                     }
                 }
-                energy /= static_cast<double>((to - from) * (limits[b + 1] - limits[b]));
-                const double value = 2.0 * std::log2(energy * bank.decoder_scale() / 64.0 + 1e-30);
-                // The tuned model rounds up: what a decoder gives back comes short of what is asked, by about that.
-                values.push_back(std::clamp(static_cast<int>(std::floor(value + (tuned ? 1.25 : 0.5))), 0, 127));
             }
-            out.envelope.push_back(std::move(values));
+            const unsigned attack = attack_of(slots, last_slot_, 2.0 * quiet);
+            last_slot_ = slots[kSlots - 1];
+            if (attack != 0) {
+                out.grid = detail::grid_of(attack);
+                out.envelopes = static_cast<unsigned>(out.grid.size() - 1);
+                out.attack = static_cast<unsigned>(std::find(out.grid.begin(), out.grid.end(), attack) - out.grid.begin());
+            }
         }
 
-        // How noisy the high band is and how noisy the low band is that the decoder copies there.
+        // How noisy the low band is that the decoder copies to the high one.
         const double white = bank.noise_residual();
         double source = 0.0;
         double weight = 0.0;
@@ -520,7 +584,71 @@ private:
             weight += energy;
         }
         source = weight > 0.0 ? source / weight : 1.0;
+
+        // Sinusoids: a band of the high band with one subband, near its middle, that is a steady tone and holds most of the
+        // energy, while what is copied there is mostly noise. Only for a frame of one envelope.
+        std::vector<double> tone(bands.high.size() - 1, 0.0);  // the energy of that subband
+        if (tools.harmonics && out.envelopes == 1 && source > 0.3) {
+            for (std::size_t b = 0; b + 1 < bands.high.size(); ++b) {
+                const unsigned lo = bands.high[b];
+                const unsigned hi = bands.high[b + 1];
+                double total = 0.0;
+                double peak = 0.0;
+                unsigned at = lo;
+                for (unsigned k = lo; k < hi; ++k) {
+                    double energy = 0.0;
+                    for (const auto& column : x) {
+                        energy += std::norm(column[k]);
+                    }
+                    total += energy;
+                    if (energy > peak) {
+                        peak = energy;
+                        at = k;
+                    }
+                }
+                const unsigned middle = (lo + hi) / 2;
+                if (peak > quiet * kColumns && peak > 0.7 * total && at + 1 >= middle && at <= middle + 1 &&
+                    detail::residual(x, at) / white < 0.1) {
+                    if (out.harmonics.empty()) {
+                        out.harmonics.assign(bands.high.size() - 1, false);
+                    }
+                    out.harmonics[b] = true;
+                    tone[b] = peak / kColumns;
+                }
+            }
+        }
+
+        const std::vector<unsigned>& limits = out.envelopes == 1 ? bands.high : bands.low;
+        energies_.clear();
+        for (std::size_t e = 0; e < out.envelopes; ++e) {
+            const std::size_t from = !out.grid.empty() ? 2 * out.grid[e] : out.envelopes == 1 ? 0 : borders[e];
+            const std::size_t to = !out.grid.empty() ? 2 * out.grid[e + 1] : out.envelopes == 1 ? kColumns : borders[e + 1];
+            std::vector<int> values;
+            std::vector<double> linear;
+            for (std::size_t b = 0; b + 1 < limits.size(); ++b) {
+                double energy = 0.0;
+                for (std::size_t c = from; c < to; ++c) {
+                    for (unsigned k = limits[b]; k < limits[b + 1]; ++k) {
+                        energy += std::norm(x[c][k]);
+                    }
+                }
+                energy /= static_cast<double>((to - from) * (limits[b + 1] - limits[b]));
+                // With a sinusoid the decoder gives the one subband the energy of the band: that of the tone itself.
+                if (!out.harmonics.empty() && tone[b] > 0.0) {
+                    energy = tone[b];
+                }
+                linear.push_back(energy);
+                const double value = 2.0 * std::log2(energy * bank.decoder_scale() / 64.0 + 1e-30);
+                // The tuned model rounds up: what a decoder gives back comes short of what is asked, by about that.
+                values.push_back(std::clamp(static_cast<int>(std::floor(value + (tuned ? 1.25 : 0.5))), 0, 127));
+            }
+            out.envelope.push_back(std::move(values));
+            energies_.push_back(std::move(linear));
+        }
+
+        // How noisy the high band is, beside the low one.
         std::vector<int> floors;
+        noise_parts_.clear();
         for (std::size_t n = 0; n + 1 < bands.noise.size(); ++n) {
             double sum = 0.0;
             double total = 0.0;
@@ -536,6 +664,7 @@ private:
             // The part of the energy that has to be added as noise, on top of what the copy already brings.
             const double part = std::clamp((target - source) / std::max(1.0 - source, 0.05), 0.02, 0.97);
             const double q = part / (1.0 - part);
+            noise_parts_.push_back(q);
             floors.push_back(std::clamp(static_cast<int>(std::floor((tuned ? 7.0 : 6.0) - std::log2(q) + 0.5)), 0, 30));
             const double excess = target - source;
             out.inverse.push_back(excess > 0.6 ? 3U : excess > 0.4 ? 2U : excess > 0.2 ? 1U : 0U);
@@ -545,11 +674,35 @@ private:
     }
 
     std::array<float, kHistory + kFrame> history_{};
+    std::vector<std::vector<double>> energies_;
+    std::vector<double> noise_parts_;
+    double last_slot_ = 0.0;
+    std::vector<Analysis::Column> columns_;
 };
 
 namespace detail {
 
 inline void write_grid(aac::BitWriter& w, const ChannelData& d) {
+    if (!d.grid.empty()) {
+        // The borders between the fixed ends, all of low resolution. An even attack is written from the start of the frame
+        // (VARFIX), an odd one from its end (FIXVAR); bs_pointer says which envelope starts with it.
+        const unsigned envelopes = static_cast<unsigned>(d.grid.size() - 1);
+        const bool from_start = d.grid[d.attack] % 2 == 0;
+        w.put(from_start ? 2U : 1U, 2);      // bs_frame_class
+        w.put(0, 2);                         // the variable border stays at the frame boundary
+        w.put(envelopes - 1, 2);             // bs_num_rel
+        for (unsigned i = 0; i + 1 < envelopes; ++i) {
+            const unsigned step = from_start ? d.grid[i + 1] - d.grid[i] : d.grid[envelopes - i] - d.grid[envelopes - i - 1];
+            w.put((step - 2) / 2, 2);
+        }
+        unsigned bits = 0;
+        while ((1U << bits) < envelopes + 1) {
+            ++bits;
+        }
+        w.put(from_start ? d.attack + 1 : envelopes + 1 - d.attack, bits);  // bs_pointer
+        w.put(0, envelopes);                 // bs_freq_res of each
+        return;
+    }
     w.put(0, 2);                             // bs_frame_class: FIXFIX
     w.put(d.envelopes == 1 ? 0U : 2U, 2);    // number of envelopes, as a power of two
     w.put(d.envelopes == 1 ? 1U : 0U, 1);    // bs_freq_res
@@ -567,15 +720,24 @@ inline void write_inverse(aac::BitWriter& w, const ChannelData& d) {
     }
 }
 
-inline void write_envelopes(aac::BitWriter& w, const ChannelData& d) {
+// `balance`: the values are those of the second channel of a coupled pair, with books of their own.
+inline void write_envelopes(aac::BitWriter& w, const ChannelData& d, bool balance = false) {
     for (const auto& values : d.envelope) {
-        put_values(w, tables::kEnvelopeFine, 7, values);
+        if (balance) {
+            put_values(w, tables::kBalanceFine, 6, values);
+        } else {
+            put_values(w, tables::kEnvelopeFine, 7, values);
+        }
     }
 }
 
-inline void write_noise(aac::BitWriter& w, const ChannelData& d) {
+inline void write_noise(aac::BitWriter& w, const ChannelData& d, bool balance = false) {
     for (const auto& values : d.noise) {
-        put_values(w, tables::kEnvelopeCoarse, 5, values);
+        if (balance) {
+            put_values(w, tables::kBalanceCoarse, 5, values);
+        } else {
+            put_values(w, tables::kEnvelopeCoarse, 5, values);
+        }
     }
 }
 
@@ -584,7 +746,10 @@ inline void write_noise(aac::BitWriter& w, const ChannelData& d) {
 // The whole fill element of one access unit: header and data for one channel element of one or two channels. Every access
 // unit carries the header, so a receiver can start at any super frame.
 // `ps`, when not null, is parametric stereo data (ps_encoder.hpp), carried as the extended data of a single channel.
-inline aac::BitWriter fill_element(const Header& header, const std::vector<ChannelData>& channels, const aac::BitWriter* ps = nullptr) {
+// `coupled`: the two channels are a level and a balance (couple()) with one grid and one inverse filtering.
+inline aac::BitWriter fill_element(const Header& header, const std::vector<ChannelData>& channels, const aac::BitWriter* ps = nullptr,
+                                   bool coupled = false) {
+    coupled = coupled && channels.size() == 2;
     aac::BitWriter data;
     data.put(1, 1);  // bs_header_flag
     data.put(0, 1);  // bs_amp_res: 1.5 dB
@@ -596,25 +761,39 @@ inline aac::BitWriter fill_element(const Header& header, const std::vector<Chann
     data.put(0, 1);  // bs_header_extra_2: the default limiter and smoothing
     data.put(0, 1);  // bs_data_extra
     if (channels.size() == 2) {
-        data.put(0, 1);  // bs_coupling
+        data.put(coupled ? 1U : 0U, 1);  // bs_coupling
+    }
+    if (coupled) {
+        detail::write_grid(data, channels[0]);
+        detail::write_directions(data, channels[0]);
+        detail::write_directions(data, channels[1]);
+        detail::write_inverse(data, channels[0]);
+        for (std::size_t c = 0; c < 2; ++c) {
+            detail::write_envelopes(data, channels[c], c == 1);
+            detail::write_noise(data, channels[c], c == 1);
+        }
+    } else {
+        for (const ChannelData& d : channels) {
+            detail::write_grid(data, d);
+        }
+        for (const ChannelData& d : channels) {
+            detail::write_directions(data, d);
+        }
+        for (const ChannelData& d : channels) {
+            detail::write_inverse(data, d);
+        }
+        for (const ChannelData& d : channels) {
+            detail::write_envelopes(data, d);
+        }
+        for (const ChannelData& d : channels) {
+            detail::write_noise(data, d);
+        }
     }
     for (const ChannelData& d : channels) {
-        detail::write_grid(data, d);
-    }
-    for (const ChannelData& d : channels) {
-        detail::write_directions(data, d);
-    }
-    for (const ChannelData& d : channels) {
-        detail::write_inverse(data, d);
-    }
-    for (const ChannelData& d : channels) {
-        detail::write_envelopes(data, d);
-    }
-    for (const ChannelData& d : channels) {
-        detail::write_noise(data, d);
-    }
-    for (std::size_t c = 0; c < channels.size(); ++c) {
-        data.put(0, 1);  // bs_add_harmonic_flag
+        data.put(d.harmonics.empty() ? 0U : 1U, 1);  // bs_add_harmonic_flag
+        for (const bool harmonic : d.harmonics) {
+            data.put(harmonic ? 1U : 0U, 1);
+        }
     }
     if (ps == nullptr) {
         data.put(0, 1);  // bs_extended_data
@@ -651,11 +830,44 @@ inline aac::BitWriter fill_element(const Header& header, const std::vector<Chann
     return w;
 }
 
+// The two channels of a pair as the level of both and the balance between them, from the linear energies and noise of each
+// (ChannelAnalyser). Both must have the same time grid. Steps of 1.5 dB for the envelopes and 3 dB for the noise, as the
+// channels apart; a step of the balance is a factor of two (envelopes) or four (noise) between left and right.
+inline std::vector<ChannelData> couple(const std::vector<ChannelData>& apart, const std::array<const ChannelAnalyser*, 2>& sides,
+                                       const Analysis& bank, bool tuned) {
+    std::vector<ChannelData> out = apart;
+    for (std::size_t e = 0; e < out[0].envelope.size(); ++e) {
+        for (std::size_t b = 0; b < out[0].envelope[e].size(); ++b) {
+            const double left = sides[0]->energies()[e][b] + 1e-30;
+            const double right = sides[1]->energies()[e][b] + 1e-30;
+            const double level = 2.0 * std::log2(0.5 * (left + right) * bank.decoder_scale() / 64.0);
+            out[0].envelope[e][b] = std::clamp(static_cast<int>(std::floor(level + (tuned ? 1.25 : 0.5))), 0, 127);
+            out[1].envelope[e][b] = std::clamp(static_cast<int>(std::floor(12.0 + std::log2(left / right) + 0.5)), 0, 24);
+        }
+    }
+    const double offset = tuned ? 7.0 : 6.0;  // as for a channel apart
+    for (std::size_t n = 0; n < sides[0]->noise_parts().size(); ++n) {
+        const double left = sides[0]->noise_parts()[n];
+        const double right = sides[1]->noise_parts()[n];
+        const int level = std::clamp(static_cast<int>(std::floor(offset - std::log2(0.5 * (left + right)) + 0.5)), 0, 30);
+        const int balance = std::clamp(static_cast<int>(std::floor(6.0 + 0.5 * std::log2(left / right) + 0.5)), 0, 12);
+        for (std::size_t e = 0; e < out[0].noise.size(); ++e) {
+            out[0].noise[e][n] = level;
+            out[1].noise[e][n] = balance;
+        }
+    }
+    for (std::size_t n = 0; n < out[0].inverse.size(); ++n) {
+        out[0].inverse[n] = std::max(apart[0].inverse[n], apart[1].inverse[n]);
+    }
+    return out;
+}
+
 // Everything of SBR for a stream: the down-mix to the core rate and the data of the high band, frame by frame.
 class Encoder {
 public:
-    Encoder(unsigned channels, unsigned bitrate_kbps, unsigned rate = 48000, bool improved = true, bool tuned = false)
-        : channels_(channels), header_(header_for(channels, bitrate_kbps, rate, improved)), bands_(bands(header_, rate)), analysers_(channels),
+    Encoder(unsigned channels, unsigned bitrate_kbps, unsigned rate = 48000, bool improved = true, bool tuned = false,
+            const CodingTools& tools = CodingTools{})
+        : tools_(tools), channels_(channels), header_(header_for(channels, bitrate_kbps, rate, improved)), bands_(bands(header_, rate)), analysers_(channels),
           down_(channels), tuned_(tuned) {}
 
     const Header& header() const { return header_; }
@@ -670,7 +882,7 @@ public:
             for (std::size_t n = 0; n < kFrame; ++n) {
                 one[n] = pcm[n * channels_ + c];
             }
-            data.push_back(analysers_[c].analyse(one.data(), bands_, bank_, tuned_));
+            data.push_back(analysers_[c].analyse(one.data(), bands_, bank_, tuned_, tools_));
             for (float& v : one) {
                 v = std::isfinite(v) ? std::clamp(v, -1.0F, 1.0F) : 0.0F;
             }
@@ -679,10 +891,19 @@ public:
                 core[n * channels_ + c] = half[n];
             }
         }
+        if (tools_.coupling && channels_ == 2) {
+            // One grid for both: the one with more envelopes, the other channel described again on it.
+            if (data[0].envelopes != data[1].envelopes || data[0].grid != data[1].grid) {
+                const std::size_t lead = data[1].envelopes > data[0].envelopes ? 1 : 0;
+                data[1 - lead] = analysers_[1 - lead].follow(data[lead], bands_, bank_, tuned_, tools_);
+            }
+            return fill_element(header_, couple(data, {&analysers_[0], &analysers_[1]}, bank_, tuned_), ps, true);
+        }
         return fill_element(header_, data, ps);
     }
 
 private:
+    CodingTools tools_;
     unsigned channels_;
     Header header_;
     Bands bands_;

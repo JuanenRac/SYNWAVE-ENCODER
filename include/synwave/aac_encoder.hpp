@@ -18,7 +18,9 @@
 
 #include "synwave/aac_stages.hpp"
 #include "synwave/aac_tables.hpp"
+#include "synwave/aac_tns.hpp"
 #include "synwave/codec.hpp"
+#include "synwave/coding_tools.hpp"
 #include "synwave/dabplus_superframe.hpp"
 #include "synwave/kernels.hpp"
 #include "synwave/ps_encoder.hpp"
@@ -160,6 +162,7 @@ struct Channel {
     std::vector<int> lowest;   // the smallest scale factor that keeps every value within 8191; -1 for a band of nothing
     mutable std::vector<std::int16_t> slot;  // where the probe of a band and scale factor is, plus one
     mutable std::vector<Probe> probes;
+    tns::Filter tns;  // temporal noise shaping: the filter that has been taken out of x
 };
 
 inline void prepare(Channel& c, const Layout& layout) {
@@ -514,7 +517,13 @@ inline void write_channel(Writer& w, const Channel& c, const Layout& layout, con
             previous = sf;
         }
     }
-    w.put(0, 3);  // no pulse, TNS or gain control data
+    if (c.tns.order == 0) {
+        w.put(0, 3);  // no pulse, TNS or gain control data
+    } else {
+        w.put(1, 2);  // no pulse data, TNS data
+        tns::write(w, c.tns);
+        w.put(0, 1);  // no gain control data
+    }
     write_spectrum(w, c, layout, d);
 }
 
@@ -537,6 +546,7 @@ struct Settings {
     bool mid_side = true;          // sum and difference coding of two channels where it is cheaper
     bool improved = true;          // the second psychoacoustic model; false: the first one, as before
     bool tuned = false;            // on top of the second one, not judged by listening: off unless asked for
+    bool tns = false;              // temporal noise shaping of long windows, off unless asked for
 };
 
 inline std::string validate(const Settings& s) {
@@ -602,6 +612,10 @@ public:
             out.channel[c].mask = mask_of(out.channel[c].x, out.layout, c);
             out.channel[c].match_energy = settings_.improved;
         }
+        if (settings_.tns && !out.layout.short_windows) {
+            shape_noise(out, sum);
+        }
+        previous_ = std::move(sum);
         out.mid_side.assign(bands, false);
         if (channels == 2 && settings_.mid_side) {
             join(out);
@@ -820,6 +834,40 @@ private:
         return mask;
     }
 
+    // Temporal noise shaping of the channels of a long frame. `sum` is the new half of the window. The filter of a decoder
+    // gives the noise more energy, so the noise allowed to what is left of the spectrum is that much less.
+    void shape_noise(Analysed& a, const std::vector<double>& sum) const {
+        std::vector<double> window = previous_;
+        window.insert(window.end(), sum.begin(), sum.end());
+        if (tns::peakiness(window.data(), window.size()) < tns::kLeastPeakiness) {
+            return;
+        }
+        const std::uint16_t* limits = band_limits(false);
+        const std::size_t count = band_count(false);
+        std::size_t first = 0;
+        while (first < count && limits[first] * settings_.sample_rate / (2.0 * kFrameSamples) < tns::kStartHz) {
+            ++first;
+        }
+        // The highest band a decoder filters in AAC LC, by sample rate.
+        const std::size_t most = settings_.sample_rate >= 48000 ? 40 : settings_.sample_rate >= 32000 ? 51
+                                 : settings_.sample_rate >= 22050 ? 46 : 42;
+        const std::size_t end = std::min({most, static_cast<std::size_t>(a.layout.max_sfb), count});
+        if (first >= end) {
+            return;
+        }
+        for (unsigned c = 0; c < a.channels; ++c) {
+            detail::Channel& channel = a.channel[c];
+            channel.tns = tns::shape(channel.x, limits[first], limits[end], static_cast<unsigned>(count - first));
+            if (channel.tns.order == 0) {
+                continue;
+            }
+            const double gain = std::max(1.0, tns::noise_gain(tns::prediction_of(channel.tns), channel.tns.order));
+            for (std::size_t b = first; b < end; ++b) {
+                channel.mask[b] /= gain;
+            }
+        }
+    }
+
     // Mid/side for the bands where the two channels are alike: the noise of each half gets half of the smaller mask.
     static void join(Analysed& a) {
         detail::Channel& left = a.channel[0];
@@ -859,6 +907,7 @@ private:
     std::array<std::vector<double>, 2> held_{std::vector<double>(kFrameSamples, 0.0), std::vector<double>(kFrameSamples, 0.0)};
     std::array<std::vector<double>, 2> last_mask_;
     std::array<Spreading, 2> spreading_;
+    std::vector<double> previous_ = std::vector<double>(kFrameSamples, 0.0);  // the sum of the frame before
 };
 
 namespace detail {
@@ -943,7 +992,7 @@ public:
     // `mid_side` false keeps the two sides apart (channel mode stereo); true lets the encoder code sum and difference where
     // that is cheaper (joint stereo).
     std::string configure(unsigned sample_rate, bool stereo, unsigned bitrate_kbps, bool sbr = false, bool ps = false,
-                          bool mid_side = true, bool improved = true, bool tuned = false) {
+                          bool mid_side = true, bool improved = true, bool tuned = false, const CodingTools& tools = CodingTools{}) {
         sbr = sbr || bitrate_kbps <= dabplus::kSbrAlwaysKbps;
         if (ps && (!sbr || !stereo)) {
             return "parametric stereo needs SBR and a stereo input";
@@ -957,7 +1006,7 @@ public:
             if (sample_rate != 48000 && sample_rate != 32000) {
                 return "SBR takes 48000 or 32000 samples per second";
             }
-            high = std::make_unique<sbr::Encoder>(settings.channels, bitrate_kbps, sample_rate, improved || tuned, tuned);
+            high = std::make_unique<sbr::Encoder>(settings.channels, bitrate_kbps, sample_rate, improved || tuned, tuned, tools);
             settings.sample_rate = sample_rate / 2;
             settings.sbr_core = true;
             settings.cutoff_hz = sbr::crossover_hz(high->header(), sample_rate);
@@ -965,6 +1014,7 @@ public:
         settings.mid_side = mid_side;
         settings.improved = improved || tuned;
         settings.tuned = tuned;
+        settings.tns = tools.tns;
         std::string problem = validate(settings);
         if (!problem.empty()) {
             return problem;
@@ -981,7 +1031,8 @@ public:
         }
         sbr_ = std::move(high);
         // The tuned model has the down-mix that keeps opposite phase and, from 40 kbit/s up, twenty bands.
-        ps_ = ps ? std::make_unique<ps::Encoder>(tuned && bitrate_kbps >= 40 ? ps::kFineParameterBands : ps::kParameterBands, tuned)
+        ps_ = ps ? std::make_unique<ps::Encoder>(tuned && bitrate_kbps >= 40 ? ps::kFineParameterBands : ps::kParameterBands, tuned,
+                                                  tools.phase)
                   : nullptr;
         bitrate_ = bitrate_kbps;
         encoder_ = std::make_unique<Encoder>(settings);

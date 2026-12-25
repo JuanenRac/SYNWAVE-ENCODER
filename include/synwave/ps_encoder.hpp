@@ -23,12 +23,13 @@ namespace synwave::encoder::ps {
 // Parametric stereo (HE-AAC v2) for DAB+ at 48 kHz: the AAC core and SBR code one channel, a down-mix of the two, and this
 // says for each of ten parameter bands how much louder one side is than the other (inter-channel intensity difference) and
 // how alike they are (inter-channel coherence). Written from the syntax of ISO/IEC 14496-3; the estimates and the down-mix
-// are our own. No phase parameters, no time-varying envelopes and no finer band resolution. Parts of the stereo image that a
-// pair of numbers a band cannot say are lost, and two sides in opposite phase mostly cancel in the down-mix. HE-AAC v2 may be
+// are our own. The phases between the sides are sent only when asked for. No time-varying envelopes. Parts of the stereo
+// image that a few numbers a band cannot say are lost, and with the plain down-mix two sides in opposite phase mostly cancel. HE-AAC v2 may be
 // covered by patents: see docs/CODEC_STAGES.md.
 
 constexpr std::size_t kParameterBands = 10;
 constexpr std::size_t kFineParameterBands = 20;
+constexpr std::size_t kPhaseBands = 11;  // the lowest of the twenty, the ones that carry a phase
 constexpr unsigned kExtensionIdPs = 2;
 
 // The values that the two quantisers stand for: intensity difference in dB (left over right), and coherence.
@@ -39,6 +40,9 @@ struct Parameters {
     std::size_t bands = kParameterBands;         // 10 or 20
     std::array<int, kFineParameterBands> iid{};  // -7 to 7
     std::array<int, kFineParameterBands> icc{};  // 0 to 7
+    bool phase = false;                          // with the two phases of each of kPhaseBands bands, twenty bands only
+    std::array<int, kPhaseBands> ipd{};          // left against right, 0 to 7 in steps of 45 degrees
+    std::array<int, kPhaseBands> opd{};          // left against the down-mix
 };
 
 template <std::size_t N>
@@ -61,7 +65,8 @@ inline aac::BitWriter data_of(const Parameters& p) {
     w.put(mode, 3);  // iid_mode: ten or twenty bands, coarse steps
     w.put(1, 1);     // enable_icc
     w.put(mode, 3);  // icc_mode: the same bands, mixing procedure A
-    w.put(0, 1);  // enable_ext
+    const bool phase = p.phase && p.bands == kFineParameterBands;
+    w.put(phase ? 1U : 0U, 1);  // enable_ext
     w.put(0, 1);  // frame_class: fixed borders
     w.put(1, 2);  // num_env_idx: one envelope
     w.put(0, 1);  // iid_dt: along frequency
@@ -80,6 +85,35 @@ inline aac::BitWriter data_of(const Parameters& p) {
         w.put(code.bits, code.length);
         previous = value;
     }
+    if (phase) {
+        // The extension with the phases: its id, the two runs along frequency (differences modulo eight) and a reserved bit,
+        // in a whole number of bytes whose count goes first.
+        aac::BitWriter e;
+        e.put(0, 2);  // ps_extension_id: the phases
+        e.put(1, 1);  // enable_ipdopd
+        for (const auto* values : {&p.ipd, &p.opd}) {
+            e.put(0, 1);  // along frequency
+            int last = 0;
+            for (const int value : *values) {
+                const auto delta = static_cast<std::size_t>((value - last + 8) % 8);
+                const aac::tables::Code& code = values == &p.ipd ? tables::kIpd[delta] : tables::kOpd[delta];
+                e.put(code.bits, code.length);
+                last = value;
+            }
+        }
+        e.put(0, 1);  // reserved_ps
+        const std::size_t bytes = (e.bits() + 7) / 8;
+        if (bytes < 15) {
+            w.put(static_cast<unsigned>(bytes), 4);
+        } else {
+            w.put(15, 4);
+            w.put(static_cast<unsigned>(bytes - 15), 8);
+        }
+        sbr::detail::append(w, e);
+        for (std::size_t left = bytes * 8 - e.bits(); left > 0; --left) {
+            w.put(0, 1);
+        }
+    }
     return w;
 }
 
@@ -87,9 +121,11 @@ inline aac::BitWriter data_of(const Parameters& p) {
 class Encoder {
 public:
     // `bands` is 10 or 20: the finer grid follows the image more closely and takes about twice the bits. `aligned` false: the
-    // plain mean of the two sides as the down-mix, raised to their power as a whole, and no delay.
-    explicit Encoder(std::size_t bands = kParameterBands, bool aligned = false)
-        : bands_(bands == kFineParameterBands ? kFineParameterBands : kParameterBands), aligned_(aligned) {
+    // plain mean of the two sides as the down-mix, raised to their power as a whole, and no delay. `phase`: the phases
+    // between the sides too, which needs the twenty bands and the aligned down-mix and takes both.
+    explicit Encoder(std::size_t bands = kParameterBands, bool aligned = false, bool phase = false)
+        : bands_(phase || bands == kFineParameterBands ? kFineParameterBands : kParameterBands), aligned_(aligned || phase),
+          phase_(phase) {
         for (std::size_t n = 0; n < kSpectrum; ++n) {
             window_[n] = 0.5 - 0.5 * std::cos(2.0 * sbr::kPiSbr * (static_cast<double>(n) + 0.5) / kSpectrum);
         }
@@ -244,12 +280,14 @@ private:
     struct Sums {
         double left = 0.0;
         double right = 0.0;
-        double cross = 0.0;
+        double cross = 0.0;    // real part of left times conjugate of right
+        double turned = 0.0;  // and imaginary part
 
         void add(const std::complex<double>& l, const std::complex<double>& r) {
             left += std::norm(l);
             right += std::norm(r);
             cross += l.real() * r.real() + l.imag() * r.imag();
+            turned += l.imag() * r.real() - l.real() * r.imag();
         }
     };
 
@@ -301,21 +339,66 @@ private:
                 pair.left += fine[2 * b + 1].left;
                 pair.right += fine[2 * b + 1].right;
                 pair.cross += fine[2 * b + 1].cross;
+                pair.turned += fine[2 * b + 1].turned;
                 fine[b] = pair;
             }
         }
         Parameters out;
         out.bands = bands_;
+        out.phase = phase_;
         for (std::size_t b = 0; b < bands_; ++b) {
             const Sums& s = fine[b];
             const double floor = 1e-12;
             out.iid[b] = nearest_step(10.0 * std::log10((s.left + floor) / (s.right + floor)), kIidSteps) - 7;
             const double together = std::sqrt(s.left * s.right);
+            double alike = together > floor ? s.cross / together : 1.0;
+            // Where the sides are alike but for a phase, the phase is said and the coherence is that of the sizes.
+            if (phase_ && b < kPhaseBands && together > floor && std::hypot(s.cross, s.turned) > 0.5 * together) {
+                out.ipd[b] = phase_step(std::atan2(s.turned, s.cross));
+                if (out.ipd[b] != 0) {
+                    alike = std::hypot(s.cross, s.turned) / together;
+                    // Left against the down-mix, which is left plus right plus half of the louder one (downmix()).
+                    const double own = s.left >= s.right ? 1.5 : 1.0;
+                    const double other = s.left >= s.right ? 1.0 : 1.5;
+                    out.opd[b] = phase_step(std::atan2(other * s.turned, own * s.left + other * s.cross));
+                }
+            }
             // With one side silent the coherence says nothing: the sides are taken as alike.
-            out.icc[b] = together > floor ? nearest_step(std::clamp(s.cross / together, -1.0, 1.0), kIccSteps) : 0;
+            out.icc[b] = together > floor ? nearest_step(std::clamp(alike, -1.0, 1.0), kIccSteps) : 0;
+        }
+        if (phase_) {
+            spread_phases(fine, out);
         }
         return out;
     }
+
+    // The bank of a decoder is not sharp: what is in one band is partly turned by the phases of its neighbours. A band that
+    // holds next to nothing of its own therefore takes the phases of the nearest band that does (30 dB under the loudest).
+    static void spread_phases(const std::array<Sums, kFineParameterBands>& sums, Parameters& out) {
+        double loudest = 0.0;
+        for (std::size_t b = 0; b < kPhaseBands; ++b) {
+            loudest = std::max(loudest, sums[b].left + sums[b].right);
+        }
+        std::array<bool, kPhaseBands> heard{};
+        for (std::size_t b = 0; b < kPhaseBands; ++b) {
+            heard[b] = sums[b].left + sums[b].right > 1e-3 * loudest;
+        }
+        const std::array<int, kPhaseBands> ipd = out.ipd;
+        const std::array<int, kPhaseBands> opd = out.opd;
+        for (std::size_t b = 0; b < kPhaseBands; ++b) {
+            for (std::size_t away = 1; !heard[b] && away < kPhaseBands; ++away) {
+                const std::size_t from = b >= away && heard[b - away] ? b - away : b + away;
+                if (from < kPhaseBands && heard[from]) {
+                    out.ipd[b] = ipd[from];
+                    out.opd[b] = opd[from];
+                    break;
+                }
+            }
+        }
+    }
+
+    // The nearest of the eight phases, steps of 45 degrees.
+    static int phase_step(double angle) { return static_cast<int>(std::lround(angle / (sbr::kPiSbr / 4.0)) + 8) % 8; }
 
     std::size_t bands_;
     sbr::Analysis bank_;
@@ -326,6 +409,7 @@ private:
     std::array<double, kDelay> tail_{};
     std::size_t filled_ = 0;
     bool aligned_;
+    bool phase_;
     double gain_ = 1.0;
 };
 

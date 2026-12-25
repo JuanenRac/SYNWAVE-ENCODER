@@ -25,15 +25,30 @@ accepts lower rates and narrows the audio bandwidth.
 **HE-AAC (spectral band replication) is there too: off unless asked for above 48 kbit/s, always used at 48 kbit/s and below.** The core then codes the audio below a crossover
 (5.6 to 8.25 kHz, by the bit rate) at 24 kHz, and `sbr_encoder.hpp` describes the band above it (up to 15.4 to 18.4 kHz):
 one or four envelopes a frame, noise floors and inverse filtering, the two channels apart. It is meant for about 32 to
-80 kbit/s. There is no channel coupling, and no added sinusoid. With 32 kHz audio the core runs at 16 kHz. A super frame whose description of the
+80 kbit/s. Channel coupling, added sinusoids and a time grid that follows attacks are options, see below. With 32 kHz audio the core runs at 16 kHz. A super frame whose description of the
 high band does not fit is sent without it.
 
 **Parametric stereo (HE-AAC v2) is there as well, off unless asked for**, and only with SBR and a stereo programme.
 `ps_encoder.hpp` mixes the two channels down to one, which the core and SBR code, and describes the stereo image once a
 frame: the intensity difference and the coherence of the channels in ten bands, inside the SBR data. It is meant for about
-24 to 48 kbit/s. The down-mix is scaled to keep the energy of the two channels; no phase parameters are sent, so what is in
+24 to 48 kbit/s. The down-mix is scaled to keep the energy of the two channels; unless `ps_phase` is on no phase parameters are sent, so what is in
 opposite phase in the two channels cancels out. It is a description of the image, not the two channels: the waveform of
 each is not kept.
+
+### Optional coding tools
+
+All are **off unless asked for**; with them off the output is the same byte for byte. Each was checked only with libfaad2
+(`tools/tools_check.py`), not by ear and not with a receiver.
+
+| Service key | `synwave-aacenc` | What it does |
+|---|---|---|
+| `tns = on` | `--tns on` | Temporal noise shaping in long windows: the quantisation noise follows the shape in time of the signal. |
+| `sbr_harmonics = on` | `--sbr-harmonics on` | Adds a sinusoid where the high band has one strong tone that the copy of the low band misses. |
+| `sbr_transients = on` | `--sbr-transients on` | A frame with an attack gets envelope borders at the attack. |
+| `sbr_coupling = on` | `--sbr-coupling on` | Sends the two channels of the high band as level and balance. Stereo without parametric stereo. |
+| `ps_phase = on` | `--ps-phase on` | HE-AAC v2 also sends the phase between the channels, in twenty bands with the aligned down-mix. Needs `ps = on`. |
+
+They need `source = aac`. The SBR ones need SBR (`sbr = on`, or 48 kbit/s and below).
 
 **The rule of low bit rates:** at 48 kbit/s and below every DAB+ super frame that the encoder or the service makes has SBR,
 whatever `sbr` says, so these streams are never plain AAC LC. The lowest rates that do not fit (stereo at 8 kbit/s and
@@ -61,6 +76,7 @@ build/synwave-aacenc --bitrate 40 --sbr on --ps on --channels 2 --in audio.raw -
   of each run of the "AAC encoder" workflow. These are objective figures, **not a listening test**.
 - `tools/derive_sbr_tables.py` does the same for the two SBR code books that are used (envelope differences in steps of
   1.5 dB, and noise differences), again with libfaad2 as a black box.
+- `tools/tools_check.py` switches each optional coding tool on, decodes with libfaad2 and checks the thing the tool is for.
 - `tools/sbr_check.py` codes generated signals with SBR and decodes them with libfaad2: below the crossover it compares the
   waveform, above it the energy in bands of 750 Hz, and the timing of both halves. **Not a listening test.** With broad
   signals the level above the crossover comes back within about 1 dB; with hits over steady tones the decoder gives it
@@ -189,6 +205,7 @@ when one of these is given:
 - `--slides DIR`: every `.jpg`, `.jpeg` and `.png` of the folder, at most 51200 bytes each, sent once in the order of
   their names. The run fails when the super frames are too few for them. The multiplexer has to signal the slideshow
   (`slideshow = on` in SYNWAVE-MUX).
+- `--slides-fit`: with `--slides`, larger pictures are resized and recompressed as with `slide_fit = on`.
 
 ```sh
 build/synwave-dabframes silence --bitrate 64 --superframes 100 --metadata now_playing.txt --slides pictures --out programme.dabp
@@ -235,11 +252,10 @@ channel out.
 
 ## What is still missing
 
-- HE-AAC: tuning by listening, added sinusoids for tones that the copy of the low band misses, channel coupling, a finer
-  time grid for transients and coding along time.
-- HE-AAC v2: the phase parameters, the finer band grids and quantisers, more than one set of parameters a frame.
+- HE-AAC: tuning by listening (the optional tools included) and coding along time.
+- HE-AAC v2: the finer quantisers and band grid, more than one set of parameters a frame.
 - Layer II: tuning by listening.
-- AAC LC: temporal noise shaping and tuning by listening.
+- AAC LC: temporal noise shaping in short windows and tuning by listening.
 - Live inputs (network, sound card, pipe) take 48 kHz only; the conversion of other rates is for files.
 
 ## Patents
