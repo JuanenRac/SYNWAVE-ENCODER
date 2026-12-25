@@ -4,6 +4,8 @@ All notable changes to this project are documented here.
 
 ## [Unreleased]
 
+## [0.0.6] - HE-AAC v2, Layer II, channel modes and a better psychoacoustic model
+
 - README (eight languages) and architecture page: what the repository does today and the current number of automated tests.
 - CI: a push starts the workflow only on `main`, so a pull request is checked once.
 
