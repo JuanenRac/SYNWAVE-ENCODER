@@ -309,7 +309,7 @@ public:
             return problem;
         }
         header_ = h;
-        improved_ = improved;
+        improved_ = improved && h.sample_rate_hz == 48000;  // at 24 kHz the first model: the other loses tones at 8 kbit/s
         channels_ = h.mode == Mode::SingleChannel ? 1 : 2;
         const unsigned each = h.bitrate_kbps / channels_;
         for (std::size_t sb = 0; sb < detail::kSubbands; ++sb) {

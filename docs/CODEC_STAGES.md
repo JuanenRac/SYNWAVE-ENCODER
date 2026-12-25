@@ -12,7 +12,7 @@ units of a super frame, so the bytes go where the audio needs them. PAD data goe
 `psy_model` (`--psy-model`) chooses how the noise is shared out. `improved`, the default, lets the masking fall faster towards
 higher frequencies, gives each band back the energy that coarse quantisation takes or adds (by moving its scale factor) and,
 from 24 to under 32 kbit/s a channel, starts the SBR band lower. In HE-AAC it also marks transients sooner and rounds the
-levels of the high band up, and in Layer II it gives the masking a steeper upward slope. `classic` keeps the first model
+levels of the high band up, and in Layer II at 48 kHz it gives the masking a steeper upward slope. `classic` keeps the first model
 and its output. Both were compared with `tools/compare_references.py` only: by figures, not by ear.
 
 **AAC LC is the default** and wants higher bit rates than a usual DAB+ service: about 96 kbit/s or more for stereo. It
