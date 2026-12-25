@@ -163,7 +163,7 @@ jobs:
       - name: Install the test programs
         run: |
           sudo apt-get update
-          sudo apt-get install -y gstreamer1.0-tools gstreamer1.0-plugins-base gstreamer1.0-plugins-good vlc-bin vlc-plugin-base jackd2 jack-example-tools python3-numpy
+          sudo apt-get install -y gstreamer1.0-tools gstreamer1.0-plugins-base gstreamer1.0-plugins-good vlc-bin vlc-plugin-base jackd2 python3-numpy
       - name: Build
         run: |
           cmake -S . -B build -DCMAKE_BUILD_TYPE=Release

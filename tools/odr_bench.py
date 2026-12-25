@@ -123,6 +123,7 @@ def main():
     material = compare.signals()
     mix = np.concatenate(list(material.values()))
     failures = []
+    same = []
     with tempfile.TemporaryDirectory() as name:
         folder = pathlib.Path(name)
         minute = np.tile(mix, (RATE * 60 // len(mix) + 1, 1))[:RATE * 60]
@@ -145,6 +146,10 @@ def main():
                     for signal in material.values():
                         raw(folder / "in.raw", signal)
                         out = theirs(odr, case, folder) if tools is None else ours(tools, case, options, folder)
+                        if codec == "mp2" and args.before and encoder == "SYNWAVE":  # did the frames change?
+                            now = (folder / "out.mp2").read_bytes()
+                            ours(args.before.resolve(), case, options, folder)
+                            same.append(now == (folder / "out.mp2").read_bytes())
                         got.append(compare.measures(signal, out))
                     distance, balance, snr = np.mean(got, axis=0)
                     quality.append("| %s | %d | %s | %.2f | %.2f | %.2f | %s |"
@@ -158,6 +163,8 @@ def main():
     if shutil.which("lscpu"):
         text = subprocess.run(["lscpu"], capture_output=True, text=True).stdout
         processor = ", ".join(" ".join(line.split()[2:]) for line in text.splitlines() if line.startswith("Model name"))
+    if same:
+        costs.append("\nLayer II frames identical to those of the build before: %d of %d signals and rates." % (sum(same), len(same)))
     report = "## Beside ODR-AudioEnc, %s %s\n\n%s\n\n%s\n" % (platform.machine(), processor, "\n".join(quality), "\n".join(costs))
     print(report)
     if args.report:

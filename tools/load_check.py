@@ -44,7 +44,7 @@ def busy():
 
 
 def run(service, extra):
-    """(starved ticks, underruns) after the first three seconds."""
+    """(starved ticks, underruns) after the first three seconds, and starved ticks of the whole run."""
     with tempfile.TemporaryDirectory() as name:
         folder = pathlib.Path(name)
         (folder / "producer.py").write_text(PRODUCER, encoding="utf-8")
@@ -62,7 +62,8 @@ def run(service, extra):
         if process.returncode or early is None:
             raise RuntimeError("the service ended with %s" % process.returncode)
         last = json.loads((folder / "status.json").read_text(encoding="utf-8"))["dab"]["input"]
-    return last["starved_frames"] - early["starved_frames"], last.get("underruns", 0) - early.get("underruns", 0)
+    return (last["starved_frames"] - early["starved_frames"], last.get("underruns", 0) - early.get("underruns", 0),
+            last["starved_frames"])
 
 
 def main():
@@ -75,16 +76,16 @@ def main():
     for hog in hogs:
         hog.start()
     try:
-        rows = ["| service | starved ticks in 9 s (of 375) | underruns |", "|---|---|---|"]
+        rows = ["| service | starved ticks, all 12 s (of 500) | of them after 3 s | underruns after 3 s |", "|---|---|---|---|"]
         before = None
         if args.before:
             before = run(str(pathlib.Path(args.before).resolve()), "")
-            rows.append("| before | %d | - |" % before[0])
+            rows.append("| before | %d | %d | - |" % (before[2], before[0]))
         service = str(pathlib.Path(args.service).resolve())
         without = run(service, "dab_input_prefill = off\n")
         now = run(service, "")
-        rows.append("| now, prefill off | %d | - |" % without[0])
-        rows.append("| now | %d | %d |" % now)
+        rows.append("| now, prefill off | %d | %d | - |" % (without[2], without[0]))
+        rows.append("| now | %d | %d | %d |" % (now[2], now[0], now[1]))
     finally:
         for hog in hogs:
             hog.kill()

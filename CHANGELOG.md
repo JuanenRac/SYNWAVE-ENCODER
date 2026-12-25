@@ -5,6 +5,7 @@ All notable changes to this project are documented here.
 ## [Unreleased]
 
 - Audio inputs `gst:` (GStreamer pipeline or address), `vlc:` (anything VLC plays) and `jack:` (JACK client), through the programs of those projects; none is contained or linked.
+- The Layer II encoder takes less processor time (vector filter bank, tables made once).
 - A loaded computer: `command:` and `vlc:` inputs are now prefilled with 200 ms (`_prefill = off` for the behaviour before) and `tcp:` can be (`_prefill = on`), the pipe from a program holds some seconds of audio and `arecord` keeps half a second instead of 200 ms.
 - `sbr_header_once = on` (`--sbr-header-once on`), off unless asked for: SBR and parametric stereo headers in the first access unit of a super frame only.
 - CI compares quality, processor time and memory with ODR-AudioEnc on x86-64 and ARM64 (`tools/odr_bench.py`), tries the new inputs with their real programs (`tools/input_check.py`) and counts the gaps of a late program (`tools/load_check.py`).

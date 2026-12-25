@@ -17,6 +17,7 @@
 
 #include "synwave/aac_stages.hpp"
 #include "synwave/dab_mp2.hpp"
+#include "synwave/kernels.hpp"
 #include "synwave/mp2_window.hpp"
 
 namespace synwave::encoder::mp2 {
@@ -159,32 +160,33 @@ public:
     Filterbank() {
         for (std::size_t i = 0; i < kSubbands; ++i) {
             for (std::size_t k = 0; k < 64; ++k) {
-                matrix_[i][k] = std::cos(static_cast<double>(2 * i + 1) * (static_cast<double>(k) - 16.0) * kPi / 64.0);
+                matrix_[k][i] = std::cos(static_cast<double>(2 * i + 1) * (static_cast<double>(k) - 16.0) * kPi / 64.0);
             }
         }
     }
 
-    void process(const float* in, std::array<double, kSubbands>& out) {
+    SYNWAVE_VECTOR void process(const float* in, std::array<double, kSubbands>& out) {
         std::copy_backward(x_.begin(), x_.end() - kSubbands, x_.end());
         for (std::size_t i = 0; i < kSubbands; ++i) {
             x_[kSubbands - 1 - i] = in[i];  // the newest first
         }
         std::array<double, 64> y{};
-        for (std::size_t i = 0; i < x_.size(); ++i) {
-            y[i % 64] += kAnalysisWindow[i] * x_[i];
-        }
-        for (std::size_t s = 0; s < kSubbands; ++s) {
-            double sum = 0.0;
+        // Blocks of 64 and the matrix by columns: the terms of every sum are added in the same order as one by one, and the
+        // inner loops turn into vector instructions.
+        for (std::size_t block = 0; block < x_.size(); block += 64) {
             for (std::size_t k = 0; k < 64; ++k) {
-                sum += matrix_[s][k] * y[k];
+                y[k] += kAnalysisWindow[block + k] * x_[block + k];
             }
-            out[s] = sum;
+        }
+        out.fill(0.0);
+        for (std::size_t k = 0; k < 64; ++k) {
+            kernels::add_scaled(out.data(), matrix_[k].data(), y[k], kSubbands);
         }
     }
 
 private:
     std::array<double, 512> x_{};
-    std::array<std::array<double, 64>, kSubbands> matrix_{};
+    std::array<std::array<double, kSubbands>, 64> matrix_{};  // by columns
 };
 
 // Half band low-pass and 2:1 down-sampler for the 24 kHz frames: passes 11 kHz, stops above 13 kHz.
@@ -226,32 +228,51 @@ private:
     std::array<float, kTaps - 1> held_{};
 };
 
+// What the masking model needs that does not depend on the audio: how much each subband hides in each other one, as a part
+// of its power, and the threshold in quiet of each. `tuned`: a steeper upward slope and more room under the signal.
+struct Masking {
+    std::array<std::array<double, kSubbands>, kSubbands> spread{};
+    std::array<double, kSubbands> quiet{};  // as a power
+
+    Masking(double width_hz, bool tuned) {
+        std::array<double, kSubbands> bark{};
+        for (std::size_t sb = 0; sb < kSubbands; ++sb) {
+            const double hz = (static_cast<double>(sb) + 0.5) * width_hz;
+            bark[sb] = 13.0 * std::atan(0.00076 * hz) + 3.5 * std::atan((hz / 7500.0) * (hz / 7500.0));
+        }
+        for (std::size_t sb = 0; sb < kSubbands; ++sb) {
+            for (std::size_t other = 0; other < kSubbands; ++other) {
+                const double distance = bark[sb] - bark[other];
+                const double down = distance >= 0 ? (tuned ? 6.0 : 15.0) * distance : -30.0 * distance;
+                spread[sb][other] = std::pow(10.0, -(down + (tuned ? 26.0 : 14.0)) / 10.0);
+            }
+            // The lowest threshold in quiet inside the subband.
+            double lowest = 1e9;
+            for (int step = 0; step < 8; ++step) {
+                const double k = std::max((static_cast<double>(sb) + (step + 0.5) / 8.0) * width_hz, 20.0) / 1000.0;
+                lowest = std::min(lowest, 3.64 * std::pow(k, -0.8) - 6.5 * std::exp(-0.6 * (k - 3.3) * (k - 3.3)) + 0.001 * k * k * k * k);
+            }
+            quiet[sb] = std::pow(10.0, (lowest - 12.0) / 10.0);
+        }
+    }
+};
+
 // How much of the signal of each subband has to stand above the noise, in dB: the level of the subband against what its
 // neighbours and the threshold in quiet hide.
-// `tuned`: a steeper upward slope and more room under the signal.
-inline std::array<double, kSubbands> signal_to_mask(const std::array<double, kSubbands>& peak, double width_hz, bool tuned) {
+inline std::array<double, kSubbands> signal_to_mask(const std::array<double, kSubbands>& peak, const Masking& masking) {
     std::array<double, kSubbands> level{};
-    std::array<double, kSubbands> bark{};
+    std::array<double, kSubbands> power_of{};
     for (std::size_t sb = 0; sb < kSubbands; ++sb) {
         level[sb] = 20.0 * std::log10(peak[sb] * 32768.0 + 1e-9) - 10.0;  // dB SPL with full scale at about 80
-        const double hz = (static_cast<double>(sb) + 0.5) * width_hz;
-        bark[sb] = 13.0 * std::atan(0.00076 * hz) + 3.5 * std::atan((hz / 7500.0) * (hz / 7500.0));
+        power_of[sb] = std::pow(10.0, level[sb] / 10.0);
     }
     std::array<double, kSubbands> out{};
     for (std::size_t sb = 0; sb < kSubbands; ++sb) {
         double power = 0.0;
         for (std::size_t other = 0; other < kSubbands; ++other) {
-            const double distance = bark[sb] - bark[other];
-            const double down = distance >= 0 ? (tuned ? 6.0 : 15.0) * distance : -30.0 * distance;
-            power += std::pow(10.0, (level[other] - down - (tuned ? 26.0 : 14.0)) / 10.0);
+            power += power_of[other] * masking.spread[sb][other];
         }
-        // The lowest threshold in quiet inside the subband.
-        double quiet = 1e9;
-        for (int step = 0; step < 8; ++step) {
-            const double k = std::max((static_cast<double>(sb) + (step + 0.5) / 8.0) * width_hz, 20.0) / 1000.0;
-            quiet = std::min(quiet, 3.64 * std::pow(k, -0.8) - 6.5 * std::exp(-0.6 * (k - 3.3) * (k - 3.3)) + 0.001 * k * k * k * k);
-        }
-        power += std::pow(10.0, (quiet - 12.0) / 10.0);
+        power += masking.quiet[sb];
         out[sb] = level[sb] - 10.0 * std::log10(power);
     }
     return out;
@@ -267,6 +288,9 @@ struct Frame {
     std::vector<std::uint8_t> pad;                                        // X-PAD, then F-PAD
     std::size_t bound = kSubbands;  // from here up one set of samples (joint stereo), held normalised in channel 0
 };
+
+// How many scale factors a subband sends.
+inline std::size_t sent_count(unsigned scfsi) { return scfsi == 0 ? 3U : scfsi == 2 ? 1U : 2U; }
 
 // The scale factors that the frame sends for one subband, in their order.
 inline std::vector<unsigned> sent(const std::array<unsigned, 3>& scf, unsigned scfsi) {
@@ -314,7 +338,11 @@ public:
         const unsigned each = h.bitrate_kbps / channels_;
         for (std::size_t sb = 0; sb < detail::kSubbands; ++sb) {
             table_[sb] = detail::quantisers(h.sample_rate_hz, each, sb);
+            for (std::size_t at = 0; at < table_[sb].steps.size(); ++at) {
+                ratio_[sb][at + 1] = 20.0 * std::log10(static_cast<double>(table_[sb].steps[at])) + 1.5;
+            }
         }
+        masking_ = std::make_unique<detail::Masking>(h.sample_rate_hz / 64.0, tuned_);
         crc_words_ = h.sample_rate_hz == 24000 || each >= 56 ? 4 : 2;
         banks_ = std::make_unique<std::array<detail::Filterbank, 2>>();
         halvers_ = std::make_unique<std::array<detail::Halver, 2>>();
@@ -453,7 +481,7 @@ private:
                 select[c][sb] = detail::select(scf[c][sb]);
                 open[c][sb] = !table_[sb].steps.empty() && peak[sb] > 2e-5;
             }
-            needed[c] = detail::signal_to_mask(peak, header_.sample_rate_hz / 64.0, tuned_);
+            needed[c] = detail::signal_to_mask(peak, *masking_);
         }
         if (f.bound < detail::kSubbands) {
             join(f, scf);
@@ -478,7 +506,7 @@ private:
                         continue;
                     }
                     const unsigned now = at == 0 ? 0 : table_[sb].steps[at - 1];
-                    const double short_of = needed[c][sb] - (now == 0 ? 0.0 : 20.0 * std::log10(static_cast<double>(now)) + 1.5);
+                    const double short_of = needed[c][sb] - ratio_[sb][at];
                     if (short_of <= worst) {
                         continue;
                     }
@@ -486,9 +514,9 @@ private:
                     if (at != 0) {
                         more -= detail::sample_bits(now);
                     } else {  // the scale factors of the side, or of both where they share the samples
-                        more += 2 + 6 * detail::sent(scf[c][sb], select[c][sb]).size();
+                        more += 2 + 6 * detail::sent_count(select[c][sb]);
                         if (sb >= f.bound) {
-                            more += 2 + 6 * detail::sent(scf[1][sb], select[1][sb]).size();
+                            more += 2 + 6 * detail::sent_count(select[1][sb]);
                         }
                     }
                     if (more <= free_bits) {
@@ -633,6 +661,8 @@ private:
     unsigned channels_ = 2;
     unsigned crc_words_ = 4;
     std::array<detail::Quantisers, detail::kSubbands> table_{};
+    std::array<std::array<double, 18>, detail::kSubbands> ratio_{};  // signal to noise of each allocation, dB
+    std::unique_ptr<detail::Masking> masking_;
     std::unique_ptr<std::array<detail::Filterbank, 2>> banks_;
     std::unique_ptr<std::array<detail::Halver, 2>> halvers_;
     std::unique_ptr<detail::Frame> held_;  // the frame that waits for the scale factor CRC of the next one
