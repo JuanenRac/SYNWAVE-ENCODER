@@ -79,6 +79,6 @@ An external encoder that runs as a program of its own, and an AAC LC encoder of 
 
 All settings come from configuration texts, see `docs/examples/`. Everything runs on a host with synthetic data; nothing has run on SYNWAVE hardware.
 - Live inputs (ALSA and USB sound cards, AES67 and RTP) with clock drift compensation, levels and silence detection; EDI output over TCP and UDP; checked in CI with other programs over the loopback address, not with real equipment.
-- AAC LC and HE-AAC use a second psychoacoustic model by default (`psy_model = improved`; `classic` keeps the first). It comes closer to the source than the first one and is still further from it than the reference encoders. `psy_model = tuned` is a further model, not judged by listening and off unless asked for.
+- AAC LC and HE-AAC use a second psychoacoustic model by default (`psy_model = improved`; `classic` keeps the first). It comes closer to the source than the first one and is still further from it than the reference encoders.
 
 ![Architecture](../images/architecture.svg)
