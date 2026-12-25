@@ -118,6 +118,65 @@ int main() {
     }
     CHECK(body == image);
 
+    // Several sub-fields a field: the same sequence of sub-fields as one a field, so the same data groups come out, in fewer
+    // fields. The list of contents indicators ends with a zero when it has fewer than four.
+    for (unsigned subfields = 2; subfields <= pad::kMaxSubfields; ++subfields) {
+        pad::PadSettings several = settings;
+        several.subfields = subfields;
+        pad::PadSchedule one;
+        pad::PadSchedule many;
+        CHECK(one.configure(settings).empty() && many.configure(several).empty());
+        CHECK(one.label().set_message({"A label longer than one segment of the label", {}, false, false}).empty());
+        CHECK(many.label().set_message({"A label longer than one segment of the label", {}, false, false}).empty());
+        pad::MotEncoder first;
+        pad::MotEncoder second;
+        CHECK(one.queue(first.encode(image, "cover.jpg", 9)) && many.queue(second.encode(image, "cover.jpg", 9)));
+        const auto read = [](pad::PadSchedule& from, std::size_t& fields, std::size_t largest) {
+            std::vector<std::pair<unsigned, Bytes>> out;
+            constexpr unsigned sizes[] = {4, 6, 8, 12, 16, 24, 32, 48};
+            fields = 0;
+            while (from.pending_groups() != 0 && fields < 2000) {
+                Bytes field = from.next_pad_field();
+                ++fields;
+                if (field.size() < 4 || field.size() > largest || field.back() != 0x02) {
+                    return std::vector<std::pair<unsigned, Bytes>>{};
+                }
+                field.resize(field.size() - 2);
+                std::reverse(field.begin(), field.end());
+                std::vector<unsigned> list;
+                std::size_t at = 0;
+                while (list.size() < 4 && field[at] != 0) {
+                    list.push_back(field[at++]);
+                }
+                at += list.size() < 4 ? 1 : 0;
+                for (const unsigned indicator : list) {
+                    const unsigned size = sizes[indicator >> 5];
+                    out.push_back({indicator & 0x1FU, Bytes(field.begin() + static_cast<std::ptrdiff_t>(at),
+                                                            field.begin() + static_cast<std::ptrdiff_t>(at + size))});
+                    at += size;
+                }
+                if (at != field.size()) {
+                    return std::vector<std::pair<unsigned, Bytes>>{};
+                }
+            }
+            return out;
+        };
+        std::size_t one_fields = 0;
+        std::size_t many_fields = 0;
+        const auto expected_parts = read(one, one_fields, pad::largest_pad_field(settings, 1));
+        const auto got = read(many, many_fields, pad::largest_pad_field(several, subfields));
+        CHECK(!expected_parts.empty() && got.size() >= expected_parts.size());
+        CHECK(std::equal(expected_parts.begin(), expected_parts.end(), got.begin()));
+        CHECK(many_fields * 3 < one_fields * 2);
+    }
+    pad::PadSettings wrong = settings;
+    wrong.subfields = 5;
+    CHECK(!pad::validate(wrong).empty());
+    wrong.subfields = 2;
+    wrong.xpad = pad::XPad::Short;
+    CHECK(!pad::validate(wrong).empty());
+    CHECK(pad::largest_pad_field(settings, 4) == 4 * 48 + 4 + 2);
+
     pad::PadSettings shorter;
     shorter.xpad = pad::XPad::Short;
     CHECK(schedule.configure(shorter).empty());

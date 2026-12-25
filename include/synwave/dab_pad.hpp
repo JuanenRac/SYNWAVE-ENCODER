@@ -20,12 +20,14 @@
 namespace synwave::encoder::pad {
 
 // Programme associated data that carries text: the dynamic label (ETSI EN 300 401, clause 7.4) and the DL Plus tags command
-// (ETSI TS 102 980), sent in the X-PAD and F-PAD of each audio frame or access unit. One X-PAD data sub-field per field.
+// (ETSI TS 102 980), sent in the X-PAD and F-PAD of each audio frame or access unit. One X-PAD data sub-field per field
+// unless the settings ask for more (variable size X-PAD: up to four, each with its contents indicator).
 // For DAB+ the PAD field goes in a data_stream_element at the start of the access unit (ETSI TS 102 563, clause 5.4).
 
 constexpr std::size_t kDlsMaxBytes = 128;
 constexpr std::size_t kDlsSegmentBytes = 16;
 constexpr std::size_t kMaxTags = 4;
+constexpr unsigned kMaxSubfields = 4;  // contents indicators of one variable size X-PAD
 constexpr unsigned kMaxElementTag = 15;
 
 constexpr unsigned kDummyType = 0;  // DL Plus content types used by name here; the others are given by number
@@ -40,7 +42,44 @@ struct PadSettings {
     unsigned subfield_bytes = 16;  // variable size X-PAD only: 4, 6, 8, 12, 16, 24, 32 or 48
     Charset charset = Charset::Utf8;
     bool dl_plus = false;  // send DL Plus tag commands after each label
+    unsigned subfields = 1;  // variable size X-PAD only: data sub-fields in one PAD field, 1 to 4
 };
+
+// One data sub-field of the X-PAD: its contents indicator (length code and application type) and its bytes.
+struct SubField {
+    std::uint8_t indicator = 0;
+    std::vector<std::uint8_t> bytes;
+};
+
+// The PAD field of one or more variable size sub-fields: the list of contents indicators, its end marker when there are fewer
+// than four, and the sub-fields, all sent in reverse order ahead of the F-PAD. Empty without sub-fields.
+inline std::vector<std::uint8_t> variable_pad_field(const std::vector<SubField>& subfields) {
+    std::vector<std::uint8_t> field;
+    if (subfields.empty() || subfields.size() > kMaxSubfields) {
+        return field;
+    }
+    for (const SubField& subfield : subfields) {
+        field.push_back(subfield.indicator);
+    }
+    if (subfields.size() < kMaxSubfields) {
+        field.push_back(0);
+    }
+    for (const SubField& subfield : subfields) {
+        field.insert(field.end(), subfield.bytes.begin(), subfield.bytes.end());
+    }
+    std::reverse(field.begin(), field.end());
+    field.push_back(0x20);  // F-PAD type 00, variable size X-PAD
+    field.push_back(0x02);  // contents indicator present
+    return field;
+}
+
+// The largest PAD field of these settings with at most `subfields` sub-fields.
+inline std::size_t largest_pad_field(const PadSettings& settings, unsigned subfields) {
+    if (settings.xpad == XPad::Short) {
+        return 6;
+    }
+    return subfields * static_cast<std::size_t>(settings.subfield_bytes) + std::min(subfields + 1, kMaxSubfields) + 2;
+}
 
 // One DL Plus tag, with the markers as the standard codes them: `start` is the first character of the object (from 0) and
 // `length` the number of characters that follow it. Characters are counted, not bytes.
@@ -195,6 +234,9 @@ inline std::string validate(const PadSettings& settings) {
     if (settings.xpad == XPad::Variable && std::find(std::begin(sizes), std::end(sizes), settings.subfield_bytes) == std::end(sizes)) {
         return "the X-PAD sub-field must be 4, 6, 8, 12, 16, 24, 32 or 48 bytes";
     }
+    if (settings.subfields < 1 || settings.subfields > kMaxSubfields || (settings.xpad == XPad::Short && settings.subfields != 1)) {
+        return "subfields is 1 to 4, and 1 with short X-PAD";
+    }
     return std::string();
 }
 
@@ -313,41 +355,35 @@ class Inserter {
     // True between two repetitions: nothing is being sent, or the next field starts the label again.
     bool at_cycle_start() const { return group_ == 0 && offset_ == 0; }
 
-    // The next PAD field: the X-PAD bytes in the order of transmission followed by the two F-PAD bytes. Empty when there is
-    // nothing to send.
+    // The next data sub-field of a variable size X-PAD; no bytes when there is nothing to send.
+    SubField next_subfield() {
+        SubField out;
+        if (groups_.empty()) {
+            return out;
+        }
+        out.indicator = static_cast<std::uint8_t>((length_code(settings_.subfield_bytes) << 5) | (offset_ == 0 ? 2U : 3U));
+        take(settings_.subfield_bytes, out.bytes);
+        return out;
+    }
+
+    // The next PAD field with one sub-field: the X-PAD bytes in the order of transmission followed by the two F-PAD bytes.
+    // Empty when there is nothing to send.
     std::vector<std::uint8_t> next_pad_field() {
         if (groups_.empty()) {
             return {};
         }
-        const std::vector<std::uint8_t>& group = groups_[group_];
-        const bool start = offset_ == 0;
-        const unsigned application = start ? 2U : 3U;  // dynamic label: start and continuation of a data group
+        if (settings_.xpad != XPad::Short) {
+            return variable_pad_field({next_subfield()});
+        }
+        const bool start = offset_ == 0;  // a continuation in the next frame needs no contents indicator
         std::vector<std::uint8_t> field;
-        bool indicator = true;
-        std::size_t room = 0;
-        if (settings_.xpad == XPad::Short) {
-            indicator = start;  // a continuation in the next frame needs no contents indicator
-            room = indicator ? 3 : 4;
-            if (indicator) {
-                field.push_back(static_cast<std::uint8_t>(application));
-            }
-        } else {
-            room = settings_.subfield_bytes;
-            field.push_back(static_cast<std::uint8_t>((length_code(settings_.subfield_bytes) << 5) | application));
-            field.push_back(0);  // end of the contents indicator list
+        if (start) {
+            field.push_back(2);  // dynamic label: start of a data group
         }
-        const std::size_t take = std::min(room, group.size() - offset_);
-        const auto from = group.begin() + static_cast<std::ptrdiff_t>(offset_);
-        field.insert(field.end(), from, from + static_cast<std::ptrdiff_t>(take));
-        field.insert(field.end(), room - take, 0);
-        offset_ += take;
-        if (offset_ == group.size()) {
-            offset_ = 0;
-            group_ = (group_ + 1) % groups_.size();
-        }
+        take(start ? 3 : 4, field);
         std::reverse(field.begin(), field.end());
-        field.push_back(settings_.xpad == XPad::Short ? 0x10 : 0x20);  // F-PAD type 00, X-PAD indicator
-        field.push_back(indicator ? 0x02 : 0x00);                      // contents indicator flag
+        field.push_back(0x10);                     // F-PAD type 00, short X-PAD
+        field.push_back(start ? 0x02 : 0x00);      // contents indicator flag
         return field;
     }
 
@@ -355,6 +391,20 @@ class Inserter {
     static unsigned length_code(unsigned bytes) {
         constexpr unsigned sizes[] = {4, 6, 8, 12, 16, 24, 32, 48};
         return static_cast<unsigned>(std::find(std::begin(sizes), std::end(sizes), bytes) - std::begin(sizes));
+    }
+
+    // The next `room` bytes of the data group in hand, zeros after its end.
+    void take(std::size_t room, std::vector<std::uint8_t>& out) {
+        const std::vector<std::uint8_t>& group = groups_[group_];
+        const std::size_t count = std::min(room, group.size() - offset_);
+        const auto from = group.begin() + static_cast<std::ptrdiff_t>(offset_);
+        out.insert(out.end(), from, from + static_cast<std::ptrdiff_t>(count));
+        out.insert(out.end(), room - count, 0);
+        offset_ += count;
+        if (offset_ == group.size()) {
+            offset_ = 0;
+            group_ = (group_ + 1) % groups_.size();
+        }
     }
 
     std::vector<std::vector<std::uint8_t>> label_groups() const {
@@ -421,7 +471,7 @@ class Inserter {
 };
 
 // Reads PAD settings and a label from a configuration text:
-//   xpad (variable or short), subfield_bytes, charset (utf8 or ebu), dl_plus, text, item_toggle, item_running
+//   xpad (variable or short), subfield_bytes, subfields (1 to 4), charset (utf8 or ebu), dl_plus, text, item_toggle, item_running
 //   tag = content_type start length   (repeatable, up to 4)
 // '#' starts a comment line. On success both are stored; otherwise both are left unchanged.
 inline std::string parse_pad(std::string_view source, PadSettings& settings, Message& message) {
@@ -442,6 +492,9 @@ inline std::string parse_pad(std::string_view source, PadSettings& settings, Mes
         } else if (key == "subfield_bytes") {
             ok = text::to_unsigned(value, 10, 48UL, whole);
             s.subfield_bytes = static_cast<unsigned>(whole);
+        } else if (key == "subfields") {
+            ok = text::to_unsigned(value, 10, 4UL, whole);
+            s.subfields = static_cast<unsigned>(whole);
         } else if (key == "charset") {
             ok = value == "utf8" || value == "ebu";
             s.charset = value == "ebu" ? Charset::EbuLatin : Charset::Utf8;

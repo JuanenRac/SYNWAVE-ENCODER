@@ -21,6 +21,7 @@
 #include "synwave/aac_stages.hpp"
 #include "synwave/dab_test_units.hpp"
 #include "synwave/mot.hpp"
+#include "synwave/slide_fit.hpp"
 
 // The programme associated data of a file of DAB+ super frames: the label from the metadata of what is playing, the
 // pictures of a folder, and both put into the access units (ETSI TS 102 563, clause 5.4).
@@ -187,8 +188,9 @@ inline bool load_file(const std::filesystem::path& file, std::size_t limit, std:
 }
 
 // Queues every .jpg, .jpeg and .png of a folder, in the order of their names. The transport id of a picture comes from its
-// name and bytes, so another picture gets another one. `count` gets the number of pictures. An empty string on success.
-inline std::string queue_pictures(const std::filesystem::path& folder, PadSchedule& schedule, std::size_t& count) {
+// name and bytes, so another picture gets another one. With `fit` a picture too large for a slide is converted (slide_fit.hpp).
+// `count` gets the number of pictures. An empty string on success.
+inline std::string queue_pictures(const std::filesystem::path& folder, PadSchedule& schedule, std::size_t& count, bool fit = false) {
     std::error_code error;
     std::vector<std::filesystem::path> files;
     for (std::filesystem::directory_iterator it(folder, error), end; !error && it != end; it.increment(error)) {
@@ -216,8 +218,17 @@ inline std::string queue_pictures(const std::filesystem::path& folder, PadSchedu
         }
         name = name.substr(name.size() > 100 ? name.size() - 100 : 0);
         std::vector<std::uint8_t> image;
-        if (!load_file(file, kSlideMaxBytes, image)) {
-            return name + ": cannot be read or is larger than " + std::to_string(kSlideMaxBytes) + " bytes";
+        const std::size_t limit = fit ? kSourceMaxBytes : kSlideMaxBytes;
+        if (!load_file(file, limit, image)) {
+            return name + ": cannot be read or is larger than " + std::to_string(limit) + " bytes";
+        }
+        if (fit) {
+            FittedSlide fitted;
+            const std::string problem = fit_slide(image, fitted);
+            if (!problem.empty()) {
+                return name + ": " + problem;
+            }
+            image = std::move(fitted.bytes);
         }
         std::vector<std::uint8_t> identity(name.begin(), name.end());
         identity.insert(identity.end(), image.begin(), image.end());
@@ -235,9 +246,7 @@ inline std::string queue_pictures(const std::filesystem::path& folder, PadSchedu
 }
 
 // The largest PAD field of these settings.
-inline std::size_t largest_pad_field(const PadSettings& settings) {
-    return settings.xpad == XPad::Short ? 6 : settings.subfield_bytes + 4U;
-}
+inline std::size_t largest_pad_field(const PadSettings& settings) { return largest_pad_field(settings, settings.subfields); }
 
 // Super frames whose access units carry silence, with the PAD of `schedule` when there is one (`settings` are those it
 // was configured with). An empty string on success; otherwise `out` is left unchanged.

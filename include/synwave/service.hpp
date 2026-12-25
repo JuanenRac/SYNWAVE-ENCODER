@@ -14,6 +14,7 @@
 #include <deque>
 #include <filesystem>
 #include <fstream>
+#include <future>
 #include <map>
 #include <memory>
 #include <optional>
@@ -37,6 +38,7 @@
 #include "synwave/mp2_encoder.hpp"
 #include "synwave/now_playing.hpp"
 #include "synwave/pad_source.hpp"
+#include "synwave/slide_fit.hpp"
 #include "synwave/pipe_process.hpp"
 #include "synwave/processor_settings.hpp"
 #include "synwave/rate32.hpp"
@@ -75,6 +77,7 @@ struct Config {
     unsigned dab_sample_rate = 48000;  // DAB+: 48000, or 32000 (the input stays at 48000 and is converted)
     bool psy_improved = true;          // source = aac: the second psychoacoustic model; psy_model = classic for the first
     bool psy_tuned = false;            // psy_model = tuned (aac and mp2), off unless asked for
+    CodingTools tools;                 // source = aac: tns, sbr_harmonics, sbr_transients, sbr_coupling, all off
     unsigned mp2_sample_rate = 48000;  // source = mp2: 48000, or 24000 (frames of 48 ms)
     bool sbr = false;  // source = aac: HE-AAC, off unless asked for; always used at 48 kbit/s and below
     bool ps = false;   // source = aac with sbr: parametric stereo (HE-AAC v2), off unless asked for
@@ -102,6 +105,7 @@ struct Config {
     std::uint32_t label_seconds = 15;
     std::uint32_t slide_seconds = 0;  // the shortest time from one picture to the next
     bool slide_delete = false;        // a picture is removed from slides_dir once it is queued
+    bool slide_fit = false;           // a picture too large for a slide is scaled and coded again (libjpeg and libpng)
     int silence_threshold_db = -60;
     unsigned silence_after_s = 30;  // 0: no silence detection
     bool silence_exit = false;      // end the service on silence, for a supervisor to act on
@@ -180,6 +184,16 @@ inline std::string parse_config(std::string_view source, Config& config) {
             stereo_key = c.stereo;
         } else if (key == "sbr") {
             ok = text::to_bool(value, c.sbr);
+        } else if (key == "ps_phase") {
+            ok = text::to_bool(value, c.tools.phase);
+        } else if (key == "tns") {
+            ok = text::to_bool(value, c.tools.tns);
+        } else if (key == "sbr_harmonics") {
+            ok = text::to_bool(value, c.tools.harmonics);
+        } else if (key == "sbr_transients") {
+            ok = text::to_bool(value, c.tools.transients);
+        } else if (key == "sbr_coupling") {
+            ok = text::to_bool(value, c.tools.coupling);
         } else if (key == "ps") {
             ok = text::to_bool(value, c.ps);
             ps_key = c.ps;
@@ -229,6 +243,8 @@ inline std::string parse_config(std::string_view source, Config& config) {
             c.slide_seconds = static_cast<std::uint32_t>(whole);
         } else if (key == "slide_delete") {
             ok = text::to_bool(value, c.slide_delete);
+        } else if (key == "slide_fit") {
+            ok = text::to_bool(value, c.slide_fit);
         } else if (key == "silence_threshold_db") {
             ok = signed_number(-100, -10, c.silence_threshold_db);
         } else if (key == "silence_after_s") {
@@ -356,6 +372,20 @@ inline std::string parse_config(std::string_view source, Config& config) {
     }
     if (c.sbr && c.source != Source::Aac) {
         return "sbr needs source = aac";
+    }
+    if (c.source != Source::Aac && (c.tools.tns || c.tools.harmonics || c.tools.transients || c.tools.coupling ||
+                                     c.tools.phase)) {
+        return "tns, sbr_harmonics, sbr_transients, sbr_coupling and ps_phase need source = aac";
+    }
+    const bool high_band = c.sbr || c.bitrate_kbps <= dabplus::kSbrAlwaysKbps;
+    if (!high_band && (c.tools.harmonics || c.tools.transients || c.tools.coupling)) {
+        return "sbr_harmonics, sbr_transients and sbr_coupling need sbr = on (or 48 kbit/s or less)";
+    }
+    if (c.tools.phase && !c.ps) {
+        return "ps_phase needs ps = on";
+    }
+    if (c.tools.coupling && (!c.stereo || c.ps)) {
+        return "sbr_coupling needs two coded channels: stereo = on and ps = off";
     }
     if (c.ps && (c.source != Source::Aac || !(c.sbr || c.bitrate_kbps <= dabplus::kSbrAlwaysKbps) || !c.stereo)) {
         return "ps needs source = aac, stereo = on and sbr = on (or 48 kbit/s or less)";
@@ -492,7 +522,7 @@ public:
         if (config.source == Source::Aac) {
             const std::string problem = own_.configure(config.dab_sample_rate, config.stereo, config.bitrate_kbps, config.sbr, config.ps,
                                                       config.channel_mode != ChannelMode::Stereo, config.psy_improved,
-                                                      config.psy_tuned);
+                                                      config.psy_tuned, config.tools);
             resampler_.reset();
             if (!problem.empty()) {
                 return "source = aac: " + problem;
@@ -513,6 +543,9 @@ public:
             load_transport_id();
             if (!config.slides_dir.empty() && !std::filesystem::is_directory(path(config.slides_dir))) {
                 return "slides_dir is not a directory";
+            }
+            if (config.slide_fit && !pad::slide_fit_available) {
+                return "slide_fit: this build cannot convert pictures, it was made without libjpeg and libpng";
             }
         }
         return open_fm(limit);
@@ -721,6 +754,7 @@ private:
             return config_.pad_file + ": " + problem;
         }
         if (!pad_loaded_ || settings.xpad != pad_settings_.xpad || settings.subfield_bytes != pad_settings_.subfield_bytes ||
+            settings.subfields != pad_settings_.subfields ||
             settings.charset != pad_settings_.charset || settings.dl_plus != pad_settings_.dl_plus) {
             pad_settings_ = settings;
             schedule_.configure(settings);
@@ -971,10 +1005,21 @@ private:
         return info;
     }
 
+    struct PendingSlide {
+        std::string name;
+        std::filesystem::path file;
+        pad::SlideInfo info;
+        std::string data;  // the file as it is
+    };
+
     // Queues the next picture of the watched directory: one that is new or has changed goes first, else the one after the
     // last by name, round and round. The same picture keeps its transport id; a new or changed one gets a new id, also after
     // a restart (state_file).
     void queue_slide() {
+        if (fitting_.valid()) {
+            send_fitted();
+            return;
+        }
         const std::int64_t now = static_cast<std::int64_t>(frames_) * kFrameMs;
         if (slide_queued_ && now - slide_ms_ < static_cast<std::int64_t>(config_.slide_seconds) * 1000) {
             return;
@@ -1010,7 +1055,7 @@ private:
         const std::filesystem::path file = chosen->second.first;
         std::string data;
         const std::uintmax_t size = std::filesystem::file_size(file, error);
-        const bool readable = !error && size <= pad::kSlideMaxBytes && read_file(file.string(), data);
+        const bool readable = !error && size <= (config_.slide_fit ? pad::kSourceMaxBytes : pad::kSlideMaxBytes) && read_file(file.string(), data);
         const std::vector<std::uint8_t> image(data.begin(), data.end());
         if (readable && !complete_image(image)) {
             last_slide_ = name;  // not marked as shown: it goes as soon as it is whole
@@ -1025,7 +1070,47 @@ private:
             ++slides_refused_;
             return;
         }
-        const pad::SlideInfo info = slide_info(file);
+        PendingSlide slide;
+        slide.name = name;
+        slide.file = file;
+        slide.info = slide_info(file);
+        slide.data = std::move(data);
+        if (!config_.slide_fit) {
+            send_slide(slide, std::vector<std::uint8_t>(slide.data.begin(), slide.data.end()));
+            return;
+        }
+        // Converting a large picture takes longer than a frame: it is done aside, except when nothing paces the service.
+        slide_pending_ = std::move(slide);
+        fitting_ = std::async(std::launch::async, [source = std::vector<std::uint8_t>(slide_pending_.data.begin(), slide_pending_.data.end())] {
+            pad::FittedSlide fitted;
+            static_cast<void>(pad::fit_slide(source, fitted));  // no bytes when it cannot be done
+            return fitted.bytes;
+        });
+        if (!config_.realtime) {
+            send_fitted();
+        }
+    }
+
+    void send_fitted() {
+        if (config_.realtime && fitting_.wait_for(std::chrono::seconds(0)) != std::future_status::ready) {
+            return;
+        }
+        const std::vector<std::uint8_t> image = fitting_.get();
+        if (image.empty()) {
+            ++slides_refused_;
+            return;
+        }
+        send_slide(slide_pending_, image);
+    }
+
+    // Puts a picture on the X-PAD. `image` is what is sent; `slide.data` is the file it comes from.
+    void send_slide(const PendingSlide& slide, const std::vector<std::uint8_t>& image) {
+        const std::int64_t now = static_cast<std::int64_t>(frames_) * kFrameMs;
+        const std::string& name = slide.name;
+        const pad::SlideInfo& info = slide.info;
+        const std::string& data = slide.data;
+        const std::filesystem::path& file = slide.file;
+        std::error_code error;
         std::string identity = name + '\n' + info.category_title + '\n' + info.click_url + '\n' + info.location_url + '\n' +
                                std::to_string(info.category * 256 + info.slide) + '\n' + data;
         const auto key = std::make_pair(identity.size(), dabplus::au_crc(reinterpret_cast<const std::uint8_t*>(identity.data()),
@@ -1060,6 +1145,15 @@ private:
         }
     }
 
+    // The most X-PAD sub-fields, up to those of the settings, whose PAD field fits in `room` bytes; 0 when not even one does.
+    unsigned pad_subfields(std::size_t room) const {
+        unsigned count = pad_settings_.subfields;
+        while (count != 0 && pad::largest_pad_field(pad_settings_, count) > room) {
+            --count;
+        }
+        return count;
+    }
+
     // Five logical frames of silent DAB+ audio with the PAD of this moment.
     void make_super_frame() {
         if (pad_on_ && !config_.slides_dir.empty() && schedule_.pending_groups() == 0) {
@@ -1072,9 +1166,9 @@ private:
             const std::size_t size = total / units + (i < total % units ? 1 : 0);
             Bytes au;
             // Only when the largest possible PAD field leaves room for the audio; otherwise nothing is taken from the schedule.
-            const std::size_t largest = pad_settings_.xpad == pad::XPad::Short ? 6 : pad_settings_.subfield_bytes + 4;
-            if (pad_on_ && largest + 2 + 7 <= size) {
-                au = pad::data_stream_element(schedule_.next_pad_field());
+            const unsigned fit = pad_subfields(size < 9 ? 0 : size - 9);
+            if (pad_on_ && fit != 0) {
+                au = pad::data_stream_element(schedule_.next_pad_field(fit));
             } else if (pad_on_) {
                 ++pad_skipped_;
             }
@@ -1123,12 +1217,11 @@ private:
         }
         const unsigned units = dabplus::access_units(params_);
         const std::size_t share = dabplus::au_payload_bytes(params_, config_.bitrate_kbps) / units;
-        const std::size_t largest = pad_settings_.xpad == pad::XPad::Short ? 6 : pad_settings_.subfield_bytes + 4;
+        const unsigned fit = pad_subfields(share < 4 ? 0 : share / 2 - 2);  // PAD never takes more than half of an access unit
         std::vector<Bytes> before(units);
         for (unsigned i = 0; i < units; ++i) {
-            // PAD never takes more than half of the bytes of an access unit.
-            if (pad_on_ && 2 * (largest + 2) <= share) {
-                before[i] = pad::data_stream_element(schedule_.next_pad_field());
+            if (pad_on_ && fit != 0) {
+                before[i] = pad::data_stream_element(schedule_.next_pad_field(fit));
             } else if (pad_on_) {
                 ++pad_skipped_;
             }
@@ -1171,10 +1264,9 @@ private:
             queue_slide();
         }
         Bytes field;
-        const std::size_t largest = pad_settings_.xpad == pad::XPad::Short ? 6 : pad_settings_.subfield_bytes + 4;
-        // PAD never takes more than half of the bytes of a frame.
-        if (pad_on_ && 2 * largest <= mp2::frame_bytes(mp2_.header())) {
-            field = schedule_.next_pad_field();
+        const unsigned fit = pad_subfields(mp2::frame_bytes(mp2_.header()) / 2);  // PAD never takes more than half of a frame
+        if (pad_on_ && fit != 0) {
+            field = schedule_.next_pad_field(fit);
         } else if (pad_on_) {
             ++pad_skipped_;
         }
@@ -1288,6 +1380,8 @@ private:
 
     pad::PadSettings pad_settings_;
     pad::PadSchedule schedule_;
+    PendingSlide slide_pending_;
+    std::future<std::vector<std::uint8_t>> fitting_;
     pad::MotEncoder mot_;
     std::filesystem::file_time_type pad_time_{};
     bool pad_loaded_ = false;

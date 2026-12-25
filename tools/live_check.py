@@ -118,7 +118,7 @@ def aes67(folder, encoderd, muxd, tools, expect):
     (folder / "slides" / "cover.png").write_bytes(png())
     (folder / "slides" / "cover.png.params").write_text(
         "category = 1\nslide = 1\ncategory_title = Now\nclick_url = https://example.org/now\n", encoding="utf-8")
-    (folder / "pad.conf").write_text("subfield_bytes = 32\ncharset = ebu\ntext = %s\n" % LABEL, encoding="utf-8")
+    (folder / "pad.conf").write_text("subfield_bytes = 32\nsubfields = 4\ncharset = ebu\ntext = %s\n" % LABEL, encoding="utf-8")
     sender = subprocess.Popen(
         ["ffmpeg", "-loglevel", "error", "-re", "-f", "lavfi", "-i", "sine=frequency=1000:sample_rate=48000:duration=60",
          "-ac", "2", "-af", "volume=3", "-c:a", "pcm_s24be", "-payload_type", "97", "-sdp_file", str(folder / "stream.sdp"),
