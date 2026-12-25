@@ -52,9 +52,12 @@ The logical frames go to `superframe_file` (read by SYNWAVE-MUX as `input.N = fi
 | `sdp:NAME` | An AES67 (or other L16 / L24 at 48 kHz) stream described by an SDP file: address, port, payload type, sample size and 1 to 8 channels. `_pair = N` takes channels N and N+1. |
 | `alsa:DEVICE` | A sound card, USB or other, for example `alsa:default` or `alsa:plughw:CARD=Device`. It needs `arecord` (package `alsa-utils`) and Linux; `arecord -L` lists the devices. |
 | `http://host:port/path` | An Icecast style stream, without TLS. A redirection is followed (at most five) to an address of the internet or to the configured host, never to another machine of your own network or of this computer. It needs `_decoder`, a program of yours that reads the stream and writes raw PCM. |
+| `gst:PIPELINE` or `gst:URI` | A GStreamer pipeline, without its sink (conversion to PCM and the output are added), or one address for `uridecodebin`. Needs `gst-launch-1.0` and the plugins of the pipeline. |
+| `vlc:LOCATION` | Anything VLC plays: a file, `http`, `https`, HLS, `rtsp`, `srt` and more. Needs `cvlc`, which refuses to run as root. |
+| `jack:CLIENT` | A JACK client of that name with `_channels` input ports, which you connect (`jack_connect`, or a patchbay). Needs a running JACK server and GStreamer with its JACK plugin; PipeWire serves too. |
 | `command:...` | A program of yours that writes raw PCM. |
 
-No decoder of compressed audio is included. `command:` and `_decoder` run through the shell and need Linux, so only the operator of the machine should be able to write the configuration file.
+No decoder of compressed audio is included, and GStreamer, VLC and JACK are programs of their own that SYNWAVE neither contains nor links. Every word of a `gst:` or `vlc:` value reaches its program as one argument (no quote characters, no shell syntax). Titles of a stream are not read from `gst:` or `vlc:`. `command:` and `_decoder` run through the shell and need Linux, so only the operator of the machine should be able to write the configuration file.
 
 `dab_input` needs `source = aac` or `source = mp2` (the encoders of this repository) or `source = external`, where the external encoder is given 16-bit PCM on its standard input (Linux). `dab_input = fm` gives it the audio of `fm_input`.
 
@@ -62,7 +65,11 @@ Other keys of each input: `_gain_db` (-24 to 24), `_interface` (address of the n
 
 ### Clock drift
 
-A sound card or a sender on the network runs on its own clock. For `alsa:`, `rtp:`, `sdp:` and `http:` inputs the audio goes through a buffer whose level is held at `_buffer_ms` (100, or 500 for `http:`) by resampling up to 500 ppm faster or slower, so nothing has to be dropped or repeated while the clocks differ. `_drift = on` or `off` changes the choice. The status file gives `drift_ppm`, `buffer_ms`, `underruns`, `overruns` and `drift_alarm` (the difference is larger than what can be corrected). The clock that an AES67 description names (PTP) is not followed.
+A sound card or a sender on the network runs on its own clock. For `alsa:`, `rtp:`, `sdp:`, `http:`, `jack:`, `gst:` and `vlc:` with a network address the audio goes through a buffer whose level is held at `_buffer_ms` (100; 200 for `gst:`; 500 for `http:` and `vlc:`) by resampling up to 500 ppm faster or slower, so nothing has to be dropped or repeated while the clocks differ. `_drift = on` or `off` changes the choice. The status file gives `drift_ppm`, `buffer_ms`, `underruns`, `overruns` and `drift_alarm` (the difference is larger than what can be corrected). The clock that an AES67 description names (PTP) is not followed.
+
+### A loaded computer
+
+`command:`, `vlc:` with a file, and `tcp:` inputs are held back by the service rather than resampled. `_prefill` (`auto`: on for `command:` and `vlc:`; `on`; `off`) keeps audio until `_buffer_ms` (200) of it wait, at the start and after running dry: a program or a sender that comes late then leaves no gap, at the price of that delay. The status file gives `starved_frames` and, with a prefill, `underruns`. On Linux the pipe from a program holds some seconds of audio and `arecord` keeps half a second. If the service itself is kept waiting, give it a higher priority where you start it (`Nice=-10`, or `CPUSchedulingPolicy=rr`, in its systemd unit); raise `_buffer_ms` for a network source that arrives in bursts.
 
 ### Levels and silence
 

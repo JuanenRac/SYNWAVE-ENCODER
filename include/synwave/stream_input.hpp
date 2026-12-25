@@ -38,7 +38,8 @@ namespace synwave::encoder::input {
 
 // Where the audio of the service comes from: a looped file, raw PCM over TCP, RTP with L16 or L24 (RFC 3550, 3551, 3190),
 // an AES67 stream described by an SDP file, a sound card (ALSA, through arecord), an Icecast style HTTP stream with its
-// titles, or a program of the user that writes raw PCM. Whatever it is, the service takes stereo floats at 48 kHz at its own
+// titles, a GStreamer pipeline, a VLC location, a JACK client (the three through the programs of those projects, which are
+// not part of SYNWAVE) or a program of the user that writes raw PCM. Whatever it is, the service takes stereo floats at 48 kHz at its own
 // pace; a source with its own clock is resampled to it (live_buffer.hpp). No audio decoder is included: compressed streams
 // need a program of the user.
 
@@ -47,7 +48,7 @@ using Bytes = std::vector<std::uint8_t>;
 constexpr std::uint32_t kSampleRate = 48000;
 constexpr std::size_t kFileMaxBytes = 256U * 1024U * 1024U;
 
-enum class Kind { None, File, Tcp, Rtp, Http, Command, Alsa, Sdp };
+enum class Kind { None, File, Tcp, Rtp, Http, Command, Alsa, Sdp, Gst, Vlc, Jack };
 
 struct Spec {
     Kind kind = Kind::None;
@@ -63,10 +64,11 @@ inline bool usable_device(std::string_view name) {
     });
 }
 
-// "file:NAME", "tcp:a.b.c.d:port", "rtp:a.b.c.d:port", "sdp:NAME", "alsa:DEVICE", "http://host[:port]/path" or
-// "command:...". False leaves `out` as it was.
+// "file:NAME", "tcp:a.b.c.d:port", "rtp:a.b.c.d:port", "sdp:NAME", "alsa:DEVICE", "http://host[:port]/path",
+// "gst:PIPELINE or URI", "vlc:LOCATION", "jack:CLIENT" or "command:...". False leaves `out` as it was.
 inline bool parse_spec(std::string_view value, Spec& out) {
     Spec s;
+    const std::string_view original = value;
     const auto after = [&](std::string_view prefix) {
         if (value.size() <= prefix.size() || value.substr(0, prefix.size()) != prefix) {
             return false;
@@ -84,6 +86,20 @@ inline bool parse_spec(std::string_view value, Spec& out) {
         s.kind = Kind::Alsa;
         s.target = std::string(value);
         if (!usable_device(value)) {
+            return false;
+        }
+    } else if (after("gst:") || after("vlc:")) {
+        // Every word of these reaches the program as one argument of its own, between single quotes (program_for).
+        s.kind = original.substr(0, 4) == "gst:" ? Kind::Gst : Kind::Vlc;
+        s.target = std::string(value);
+        if (!text::printable(value) || value.size() > 1024 || value.find('\'') != std::string_view::npos ||
+            value.front() == '-' || value.find_first_not_of(' ') == std::string_view::npos) {
+            return false;
+        }
+    } else if (after("jack:")) {
+        s.kind = Kind::Jack;
+        s.target = std::string(value);
+        if (!usable_device(value) || value.find(':') != std::string_view::npos) {
             return false;
         }
     } else if (after("command:")) {
@@ -127,6 +143,40 @@ inline bool parse_spec(std::string_view value, Spec& out) {
     }
     out = std::move(s);
     return true;
+}
+
+// The shell command of a gst:, vlc: or jack: input: it writes raw PCM in `format` (48 kHz) on its standard output. Empty for
+// any other kind. GStreamer needs gst-launch-1.0, VLC needs cvlc; a JACK input is a GStreamer jackaudiosrc whose ports are
+// left for the operator to connect.
+inline std::string program_for(const Spec& spec, const AudioFormat& format) {
+    const std::string channels = std::to_string(format.channels);
+    const char* gst_format = format.format == SampleFormat::S16 ? "S16LE" : format.format == SampleFormat::S24 ? "S24LE" : "F32LE";
+    const std::string tail = std::string(" ! audioconvert ! audioresample ! 'audio/x-raw,format=") + gst_format +
+                             ",rate=48000,channels=" + channels + ",layout=interleaved' ! fdsink fd=1";
+    if (spec.kind == Kind::Jack) {
+        return "exec gst-launch-1.0 -q jackaudiosrc connect=none 'client-name=" + spec.target + "' ! 'audio/x-raw,channels=" +
+               channels + "'" + tail;
+    }
+    if (spec.kind == Kind::Gst) {
+        std::string words;
+        if (spec.target.find("://") != std::string::npos && spec.target.find(' ') == std::string::npos) {
+            words = " uridecodebin 'uri=" + spec.target + "'";
+        } else {
+            for (std::size_t from = spec.target.find_first_not_of(' '); from != std::string::npos;) {
+                const std::size_t to = spec.target.find(' ', from);
+                words += " '" + spec.target.substr(from, to == std::string::npos ? std::string::npos : to - from) + "'";
+                from = spec.target.find_first_not_of(' ', to);
+            }
+        }
+        // sync=true: the pipeline runs at the pace of its own clock, a file too.
+        return "exec gst-launch-1.0 -q" + words + tail + " sync=true";
+    }
+    if (spec.kind == Kind::Vlc) {
+        const char* codec = format.format == SampleFormat::S16 ? "s16l" : format.format == SampleFormat::S24 ? "s24l" : "fl32";
+        return std::string("exec cvlc --intf dummy --quiet --no-video --sout '#transcode{acodec=") + codec +
+               ",channels=" + channels + ",samplerate=48000}:std{access=file,mux=raw,dst=-}' '" + spec.target + "' vlc://quit";
+    }
+    return std::string();
 }
 
 // Takes the titles out of an Icecast style stream: after every `interval` bytes of audio comes one length byte (in units of
@@ -622,7 +672,7 @@ inline std::string parse_wav(const Bytes& file, AudioFormat& format, std::size_t
 }
 
 // Drift compensation: Auto is on for sources that run on a clock of their own and cannot be held back (ALSA, RTP, AES67,
-// HTTP), off for files, TCP and programs.
+// HTTP, JACK, GStreamer and VLC reading from a network address), off for files, TCP and programs.
 enum class Drift { Auto, On, Off };
 
 struct Settings {
@@ -630,7 +680,10 @@ struct Settings {
     AudioFormat format{};  // of raw PCM; a WAV file or an SDP description says its own
     std::string decoder;   // HTTP only: a program that reads the stream and writes raw PCM in `format`
     Drift drift = Drift::Auto;
-    unsigned buffer_ms = 0;  // target of the drift buffer; 0 = 100 ms, 500 ms for HTTP
+    unsigned buffer_ms = 0;  // target of the drift buffer and of the prefill; 0 = the value of the kind of input
+    // Inputs without a drift buffer: audio is held until buffer_ms (200) of it wait, at the start and after running dry, so
+    // that a sender or a program that comes late on a loaded computer leaves no gap. Auto is on for command and vlc inputs.
+    Drift prefill = Drift::Auto;
     int gain_db = 0;
     std::string interface;  // RTP and AES67 multicast: the address of the network port; empty lets the system choose
     unsigned pair = 1;      // AES67 with more than two channels: the first channel of the stereo pair taken
@@ -671,10 +724,18 @@ public:
                 return problem;
             }
         }
-        const bool own_clock = spec.kind == Kind::Alsa || spec.kind == Kind::Rtp || spec.kind == Kind::Sdp || spec.kind == Kind::Http;
+        const bool network_vlc =
+            spec.kind == Kind::Vlc && spec.target.find("://") != std::string::npos && spec.target.rfind("file://", 0) != 0;
+        const bool own_clock = spec.kind == Kind::Alsa || spec.kind == Kind::Rtp || spec.kind == Kind::Sdp || spec.kind == Kind::Http ||
+                               spec.kind == Kind::Jack || spec.kind == Kind::Gst || network_vlc;
         if (settings_.drift == Drift::On || (settings_.drift == Drift::Auto && own_clock)) {
-            const unsigned target = settings_.buffer_ms != 0 ? settings_.buffer_ms : spec.kind == Kind::Http ? 500U : 100U;
-            live_ = std::make_unique<LiveBuffer>(target);
+            const unsigned kind_target = spec.kind == Kind::Http || spec.kind == Kind::Vlc ? 500U : spec.kind == Kind::Gst ? 200U : 100U;
+            live_ = std::make_unique<LiveBuffer>(settings_.buffer_ms != 0 ? settings_.buffer_ms : kind_target);
+        } else if (settings_.prefill == Drift::On ||
+                   (settings_.prefill == Drift::Auto && (spec.kind == Kind::Command || spec.kind == Kind::Vlc))) {
+            const std::size_t ms = settings_.buffer_ms != 0 ? settings_.buffer_ms : 200U;
+            prefill_bytes_ = ms * (kSampleRate / 1000U) * frame_bytes(format_);
+            filling_ = true;
         }
         if ((spec.kind == Kind::Rtp || spec.kind == Kind::Sdp) && format_.format == SampleFormat::F32) {
             return "RTP carries L16 (s16) or L24 (s24)";
@@ -693,7 +754,7 @@ public:
                 const char* sample = format_.format == SampleFormat::S16 ? "S16_LE"
                                      : format_.format == SampleFormat::S24 ? "S24_3LE" : "FLOAT_LE";
                 command_ = "exec arecord -q -D '" + spec.target + "' -t raw -f " + sample + " -r 48000 -c " +
-                           std::to_string(format_.channels) + " --period-time=10000 --buffer-time=200000";
+                           std::to_string(format_.channels) + " --period-time=10000 --buffer-time=500000";
                 return program_.start(command_, directory_);
             }
             case Kind::Http:
@@ -704,6 +765,11 @@ public:
                 return program_.start(settings_.decoder, directory_);
             case Kind::Command:
                 command_ = spec.target;
+                return program_.start(command_, directory_);
+            case Kind::Gst:
+            case Kind::Vlc:
+            case Kind::Jack:
+                command_ = program_for(settings_.spec, format_);
                 return program_.start(command_, directory_);
             default:
                 return "there is no input";
@@ -726,7 +792,16 @@ public:
             if (live_) {
                 return read_live(frames, stereo);
             }
-            if (buffer_.size() >= need) {
+            // A program that has ended gives what it left, however little.
+            if (filling_ && (buffer_.size() >= std::max(prefill_bytes_, need) || (!command_.empty() && !program_.running()))) {
+                filling_ = false;
+            }
+            if (!filling_ && buffer_.size() < need && prefill_bytes_ != 0 && started_) {
+                filling_ = true;
+                ++underruns_;
+            }
+            if (!filling_ && buffer_.size() >= need) {
+                started_ = true;
                 data.assign(buffer_.begin(), buffer_.begin() + static_cast<std::ptrdiff_t>(need));
                 buffer_.erase(buffer_.begin(), buffer_.begin() + static_cast<std::ptrdiff_t>(need));
             }
@@ -749,11 +824,14 @@ public:
     // The title an HTTP stream sends, as it came; empty without one or while there is no connection.
     std::string title() const { return http_ && http_->connected() ? http_->title() : std::string(); }
     std::size_t starved() const { return starved_; }
+    // Times a prefilled input ran dry after it had started.
+    std::size_t underruns() const { return underruns_; }
+    bool prefilled() const { return prefill_bytes_ != 0; }
     std::size_t lost_packets() const { return rtp_.lost(); }
     std::size_t dropped_bytes() const { return dropped_; }
     std::size_t restarts() const { return restarts_ + (http_ ? http_->failures() : 0); }
     const char* kind_name() const {
-        constexpr const char* names[] = {"none", "file", "tcp", "rtp", "http", "command", "alsa", "aes67"};
+        constexpr const char* names[] = {"none", "file", "tcp", "rtp", "http", "command", "alsa", "aes67", "gstreamer", "vlc", "jack"};
         return names[static_cast<int>(settings_.spec.kind)];
     }
 
@@ -940,7 +1018,8 @@ private:
     // At most half a second waits. A sender that can be held back is held back; RTP cannot, so its oldest audio is dropped.
     void receive(std::int64_t now_ms, std::size_t need) {
         // With a drift buffer everything is taken as it comes; the buffer sees to its own level.
-        const std::size_t limit = live_ ? std::max<std::size_t>(need * 80, buffer_.size() + need * 4) : need * 20;
+        const std::size_t limit = live_ ? std::max<std::size_t>(need * 80, buffer_.size() + need * 4)
+                                  : std::max<std::size_t>(need * 20, prefill_bytes_ + need * 4);
         switch (settings_.spec.kind) {
             case Kind::Tcp:
                 if (listener_) {
@@ -953,6 +1032,9 @@ private:
                 break;
             case Kind::Alsa:
             case Kind::Command:
+            case Kind::Gst:
+            case Kind::Vlc:
+            case Kind::Jack:
                 restart(command_, now_ms);
                 program_.read(buffer_, limit);
                 break;
@@ -1047,6 +1129,10 @@ private:
     RtpReorder rtp_;
     contribution::Handle udp_ = contribution::kNone;
     std::size_t starved_ = 0;
+    std::size_t underruns_ = 0;
+    std::size_t prefill_bytes_ = 0;
+    bool filling_ = false;
+    bool started_ = false;
     std::size_t dropped_ = 0;
     std::size_t restarts_ = 0;
 };

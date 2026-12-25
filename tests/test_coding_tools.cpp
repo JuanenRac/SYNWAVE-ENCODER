@@ -148,6 +148,13 @@ int main() {
     for (const unsigned bitrate : {24U, 48U, 80U}) {
         CHECK(!code(bitrate, true, all).empty());
     }
+    // The headers in the first access unit only: a valid stream of the same size that differs, and fewer bits without them.
+    CodingTools once;
+    once.header_once = true;
+    const std::vector<std::uint8_t> every = code(48, true, CodingTools{});
+    const std::vector<std::uint8_t> one_header = code(48, true, once);
+    CHECK(!every.empty() && one_header.size() == every.size() && one_header != every);
+    CHECK(ps::data_of(ps::Parameters{}, false).bits() + 9 == ps::data_of(ps::Parameters{}).bits());
     // Parametric stereo with phases: a valid stream that differs from the one without, and only with the tool.
     const auto stereo_image = [](bool phase) {
         aac::SuperFrameEncoder encoder;

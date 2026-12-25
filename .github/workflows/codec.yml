@@ -3,7 +3,7 @@
 # Copyright (C) 2026 JuanenRac (Electro Hobby 3D) <electrohobby3d@gmail.com>
 # GPL-3.0-or-later - see LICENSE
 # =============================================================================
-# The AAC and Layer II encoders against decoders that are not ours (libfaad2 for the code books, FFmpeg for the output) and
+# The AAC and Layer II encoders, ODR-AudioEnc beside them and the inputs that are other programs, against decoders that are not ours (libfaad2 for the code books, FFmpeg for the output) and
 # beside reference encoders (FFmpeg, and fdkaac with the FDK library), and ten AAC encoders at once on ARM64. The decoders and
 # the reference encoders are test tools of this job only: nothing of them is linked into or shipped with SYNWAVE.
 
@@ -104,6 +104,72 @@ jobs:
           sys.exit(0 if ok else 1)
           PY
           nproc && lscpu | head -20
+
+  odr:
+    name: Beside ODR-AudioEnc, and a late program (${{ matrix.runner }})
+    if: github.event_name != 'push'
+    strategy:
+      fail-fast: false
+      matrix:
+        runner: [ubuntu-24.04, ubuntu-24.04-arm]
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 30
+    steps:
+      - name: Check out repository
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Check out the code before this change
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ github.event.pull_request.base.sha || github.sha }}
+          path: before
+          persist-credentials: false
+      - name: Install the test programs
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y ffmpeg libfaad2 python3-numpy time autoconf automake libtool libzmq3-dev libjpeg-dev libpng-dev
+      - name: Build both
+        run: |
+          for side in . before; do
+            cmake -S "$side" -B "$side/build" -DCMAKE_BUILD_TYPE=Release
+            cmake --build "$side/build" --parallel 4 --target synwave-aacenc synwave-mp2enc synwave-encoderd
+          done
+      - name: Build ODR-AudioEnc 3.6.0, a test program only
+        run: |
+          git clone --depth 1 --branch v3.6.0 https://github.com/Opendigitalradio/ODR-AudioEnc "$RUNNER_TEMP/odr"
+          cd "$RUNNER_TEMP/odr"
+          ./bootstrap
+          ./configure
+          make -j4
+      - name: Quality, processor time and memory
+        run: |
+          /usr/bin/python3 tools/odr_bench.py --build build --before before/build --odr "$RUNNER_TEMP/odr/odr-audioenc" --report odr.md
+          cat odr.md >> "$GITHUB_STEP_SUMMARY"
+      - name: A program that comes late on a busy computer
+        run: |
+          /usr/bin/python3 tools/load_check.py build/synwave-encoderd --before before/build/synwave-encoderd --report load.md
+          cat load.md >> "$GITHUB_STEP_SUMMARY"
+
+  inputs:
+    name: GStreamer, VLC and JACK inputs with the real programs
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    steps:
+      - name: Check out repository
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Install the test programs
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y gstreamer1.0-tools gstreamer1.0-plugins-base gstreamer1.0-plugins-good vlc-bin vlc-plugin-base jackd2 python3-numpy
+      - name: Build
+        run: |
+          cmake -S . -B build -DCMAKE_BUILD_TYPE=Release
+          cmake --build build --parallel 4 --target synwave-encoderd
+      - name: Take a tone from each
+        run: /usr/bin/python3 tools/input_check.py build/synwave-encoderd
 
   receiver:
     name: DAB+ chain decoded by an independent receiver

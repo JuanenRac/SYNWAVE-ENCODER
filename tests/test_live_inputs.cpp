@@ -220,7 +220,7 @@ int test_alsa(const std::filesystem::path& dir) {
         got = source.read(i * 24, 1152, stereo);
     }
     CHECK(got && stereo[100] > 0.25F && stereo[100] < 0.252F);  // 0x2020
-    CHECK(load(dir / "asked.txt") == "-q -D hw:1,0 -t raw -f S16_LE -r 48000 -c 2 --period-time=10000 --buffer-time=200000\n");
+    CHECK(load(dir / "asked.txt") == "-q -D hw:1,0 -t raw -f S16_LE -r 48000 -c 2 --period-time=10000 --buffer-time=500000\n");
     return 0;
 }
 #endif

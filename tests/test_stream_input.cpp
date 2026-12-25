@@ -378,6 +378,57 @@ int test_redirect() {
     return 0;
 }
 
+// gst:, vlc: and jack: become the command of a program; every word of the setting is one quoted argument.
+int test_program_inputs(const std::filesystem::path& dir) {
+    input::Spec s;
+    const AudioFormat pcm{};
+    CHECK(input::parse_spec("gst:audiotestsrc is-live=true ! level;reboot", s) && s.kind == input::Kind::Gst);
+    const std::string gst = input::program_for(s, pcm);
+    CHECK(gst.find("exec gst-launch-1.0 -q 'audiotestsrc' 'is-live=true' '!' 'level;reboot' !") == 0);
+    CHECK(gst.find("format=S16LE,rate=48000,channels=2") != std::string::npos && gst.find("fdsink fd=1 sync=true") != std::string::npos);
+    CHECK(input::parse_spec("gst:rtsp://camera.example/audio", s));
+    CHECK(input::program_for(s, pcm).find("uridecodebin 'uri=rtsp://camera.example/audio'") != std::string::npos);
+    CHECK(input::parse_spec("vlc:https://radio.example/live.m3u8", s) && s.kind == input::Kind::Vlc);
+    const std::string vlc = input::program_for(s, AudioFormat{48000, 1, SampleFormat::S24});
+    CHECK(vlc.find("exec cvlc ") == 0 && vlc.find("acodec=s24l,channels=1,samplerate=48000") != std::string::npos);
+    CHECK(vlc.find(" 'https://radio.example/live.m3u8' vlc://quit") != std::string::npos);
+    CHECK(input::parse_spec("jack:synwave", s) && s.kind == input::Kind::Jack);
+    CHECK(input::program_for(s, pcm).find("jackaudiosrc connect=none 'client-name=synwave'") != std::string::npos);
+    for (const char* bad : {"gst:", "gst:   ", "gst:a 'b'", "gst:-v", "vlc:", "vlc:a'b", "vlc:--extraintf=x", "jack:", "jack:a b", "jack:a:b"}) {
+        CHECK(!input::parse_spec(bad, s));
+    }
+    service::Config c;
+    CHECK(service::parse_config("source = aac\ndab_input = jack:synwave\ndab_input_prefill = off\n", c).empty());
+    CHECK(!service::parse_config("source = aac\ndab_input = jack:synwave\ndab_input_prefill = maybe\n", c).empty());
+#ifndef _WIN32
+    // A program that sends in two parts with a pause: nothing goes out until 200 ms wait, then what it sent goes out whole.
+    save(dir / "half.pcm", std::string(48000, '\x11'));  // 250 ms of 16-bit stereo
+    input::Settings held;
+    CHECK(input::parse_spec("command:head -c 19200 half.pcm; sleep 1; cat half.pcm; sleep 30", held.spec));
+    input::Source source;
+    CHECK(source.open(held, dir.string(), false).empty() && source.prefilled());
+    std::vector<float> stereo;
+    std::this_thread::sleep_for(std::chrono::milliseconds(300));
+    CHECK(!source.read(0, 1152, stereo));  // 100 ms are there, 200 are wanted
+    std::this_thread::sleep_for(std::chrono::milliseconds(1300));
+    int whole = 0;
+    while (whole < 100 && source.read(1600, 1152, stereo)) {
+        ++whole;
+    }
+    CHECK(whole == 14);  // (19200 + 48000) bytes are 14 ticks of 4608
+    CHECK(source.underruns() == 1);
+    // Without the prefill the first 100 ms go out as they arrive.
+    held.prefill = input::Drift::Off;
+    input::Source direct;
+    CHECK(direct.open(held, dir.string(), false).empty() && !direct.prefilled());
+    std::this_thread::sleep_for(std::chrono::milliseconds(300));
+    CHECK(direct.read(0, 1152, stereo));
+#else
+    static_cast<void>(dir);
+#endif
+    return 0;
+}
+
 // The external encoder gets the audio on its standard input. The stand-in writes super frames made before and keeps what it
 // is given.
 int test_external_feed(const std::filesystem::path& dir) {
@@ -432,6 +483,7 @@ int main() {
     result = result != 0 ? result : test_rtp_socket();
     result = result != 0 ? result : test_titles();
     result = result != 0 ? result : test_label_file(dir);
+    result = result != 0 ? result : test_program_inputs(dir);
 #ifndef _WIN32
     result = result != 0 ? result : test_http(dir);
     result = result != 0 ? result : test_redirect();
