@@ -8,6 +8,10 @@ All notable changes to this project are documented here.
 - FM processor: switches `multiband_compressor` and `band_limiters` in a preset (both on unless asked otherwise); preset files without the new keys are read and sound as before.
 - `synwave-encoderd`: the status file gives the meters of the FM processor as `fm.processor`.
 
+### Added
+
+- The package build gives one installable package for arm64 and one for amd64 (`tools/make_package.py`), and the package is rehearsed in Debian trixie on both.
+
 ## [0.0.8] - Backup source, test signals, stereo alarm and more inputs
 
 - `synwave-encoderd`: backup source (`fm_input_backup`, `dab_input_backup`) that takes over when the input is missing or silent and gives it back; off unless one is named.
