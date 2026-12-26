@@ -4,6 +4,9 @@ All notable changes to this project are documented here.
 
 ## [Unreleased]
 
+- `synwave-encoderd`: backup source (`fm_input_backup`, `dab_input_backup`) that takes over when the input is missing or silent and gives it back; off unless one is named.
+- `synwave-encoderd`: test signals as an input (`test:tone`, `test:sweep`, `test:noise`, `test:channels`).
+- `synwave-encoderd`: stereo alarm (`stereo_alarm_after_s`, off unless set): one side silent or the two sides in opposite phase, in the status and levels files.
 - README files and architecture page (eight languages) brought up to date with what is merged. CodeQL action of the shared workflow brought up to date.
 - Package build (started by hand): the encoder part of the compute module as a package that, once signed and published with a release, Studio can install and take back.
 - Audio inputs `gst:` (GStreamer pipeline or address), `vlc:` (anything VLC plays) and `jack:` (JACK client), through the programs of those projects; none is contained or linked.

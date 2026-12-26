@@ -28,6 +28,7 @@
 #include "synwave/live_buffer.hpp"
 #include "synwave/pipe_process.hpp"
 #include "synwave/sdp.hpp"
+#include "synwave/test_signal.hpp"
 #include "synwave/text_config.hpp"
 
 #ifndef _WIN32
@@ -48,7 +49,7 @@ using Bytes = std::vector<std::uint8_t>;
 constexpr std::uint32_t kSampleRate = 48000;
 constexpr std::size_t kFileMaxBytes = 256U * 1024U * 1024U;
 
-enum class Kind { None, File, Tcp, Rtp, Http, Command, Alsa, Sdp, Gst, Vlc, Jack };
+enum class Kind { None, File, Tcp, Rtp, Http, Command, Alsa, Sdp, Gst, Vlc, Jack, Test };
 
 struct Spec {
     Kind kind = Kind::None;
@@ -76,7 +77,14 @@ inline bool parse_spec(std::string_view value, Spec& out) {
         value.remove_prefix(prefix.size());
         return true;
     };
-    if (after("file:")) {
+    if (after("test:")) {
+        s.kind = Kind::Test;
+        s.target = std::string(value);
+        TestSignal check;
+        if (!check.parse(value)) {
+            return false;
+        }
+    } else if (after("file:")) {
         s.kind = Kind::File;
         s.target = std::string(value);
     } else if (after("sdp:")) {
@@ -690,6 +698,11 @@ struct Settings {
     bool downmix = false;   // inputs of 3 to 8 channels mixed down to two (downmix_to_stereo), instead of a pair
     bool resample = false;  // file inputs at other rates than 48 kHz converted to it
     unsigned rate = 48000;  // of a raw PCM file (a WAV file says its own)
+    // A second source that takes over while the first one gives nothing or only silence; none unless one is named.
+    Spec backup{};
+    unsigned backup_after_s = 10;  // how long the first has to be silent or missing
+    unsigned backup_return_s = 5;  // how long it has to have sound again before it is taken back
+    int backup_threshold_db = -60;  // under this a sample counts as silence
 };
 
 // One audio input. Every call of read() gives the next `frames` sample frames as interleaved stereo at 48 kHz.
@@ -711,6 +724,19 @@ public:
             return "the input must be mono or stereo, or have the down-mix on (up to eight channels)";
         }
         const Spec& spec = settings_.spec;
+        if (settings.backup.kind != Kind::None) {
+            Settings second = settings;
+            second.spec = settings.backup;
+            second.backup = Spec{};
+            spare_ = std::make_unique<Source>();
+            const std::string problem = spare_->open(second, directory, dry_run);
+            if (!problem.empty()) {
+                return "backup: " + problem;
+            }
+        }
+        if (spec.kind == Kind::Test) {
+            return test_.parse(spec.target) ? std::string() : "there is no such test signal";
+        }
         if (spec.kind == Kind::Http && settings_.decoder.empty()) {
             return "an http input needs a decoder program";
         }
@@ -776,8 +802,53 @@ public:
         }
     }
 
-    // False when audio was missing: `stereo` is then silence, and what had arrived waits for the next call.
+    // False when audio was missing: `stereo` is then silence, and what had arrived waits for the next call. With a backup
+    // that has taken over, what comes is that of the backup.
     bool read(std::int64_t now_ms, std::size_t frames, std::vector<float>& stereo) {
+        const bool arrived = read_own(now_ms, frames, stereo);
+        if (!spare_) {
+            return arrived;
+        }
+        const double threshold = std::pow(10.0, settings_.backup_threshold_db / 20.0);
+        const bool sound = arrived && std::any_of(stereo.begin(), stereo.end(), [threshold](float v) {
+                               return std::fabs(static_cast<double>(v)) >= threshold;
+                           });
+        const std::uint64_t passed = frames;
+        quiet_frames_ = sound ? 0 : quiet_frames_ + passed;
+        sound_frames_ = sound ? sound_frames_ + passed : 0;
+        if (!on_backup_ && quiet_frames_ >= std::uint64_t{settings_.backup_after_s} * kSampleRate) {
+            on_backup_ = true;
+            ++switches_;
+        } else if (on_backup_ && sound && sound_frames_ >= std::uint64_t{settings_.backup_return_s} * kSampleRate) {
+            on_backup_ = false;
+        }
+        // A file waits to be needed and then starts at its beginning; anything live is read all the time, so that it is
+        // not behind when it takes over.
+        const bool waits = spare_->settings_.spec.kind == Kind::File || spare_->settings_.spec.kind == Kind::Test;
+        if (!on_backup_) {
+            if (waits) {
+                spare_->at_ = 0;
+                return arrived;
+            }
+            std::vector<float> unused;
+            spare_->read(now_ms, frames, unused);
+            return arrived;
+        }
+        return spare_->read(now_ms, frames, stereo);
+    }
+
+    // Null without a backup.
+    const Source* backup() const { return spare_.get(); }
+    bool on_backup() const { return on_backup_; }
+    std::size_t backup_switches() const { return switches_; }
+
+private:
+    bool read_own(std::int64_t now_ms, std::size_t frames, std::vector<float>& stereo) {
+        if (settings_.spec.kind == Kind::Test) {
+            test_.read(frames, stereo);
+            apply_gain(stereo);
+            return true;
+        }
         const std::size_t need = frames * frame_bytes(format_);
         Bytes data;
         if (settings_.spec.kind == Kind::File) {
@@ -817,6 +888,7 @@ public:
         return true;
     }
 
+public:
     // The drift buffer, when this input has one.
     const LiveBuffer* live() const { return live_.get(); }
     Kind kind() const { return settings_.spec.kind; }
@@ -831,7 +903,7 @@ public:
     std::size_t dropped_bytes() const { return dropped_; }
     std::size_t restarts() const { return restarts_ + (http_ ? http_->failures() : 0); }
     const char* kind_name() const {
-        constexpr const char* names[] = {"none", "file", "tcp", "rtp", "http", "command", "alsa", "aes67", "gstreamer", "vlc", "jack"};
+        constexpr const char* names[] = {"none", "file", "tcp", "rtp", "http", "command", "alsa", "aes67", "gstreamer", "vlc", "jack", "test"};
         return names[static_cast<int>(settings_.spec.kind)];
     }
 
@@ -1111,6 +1183,12 @@ private:
         payload.resize(out);
     }
 
+    std::unique_ptr<Source> spare_;
+    TestSignal test_;
+    std::uint64_t quiet_frames_ = 0;
+    std::uint64_t sound_frames_ = 0;
+    std::size_t switches_ = 0;
+    bool on_backup_ = false;
     Settings settings_;
     std::string directory_;
     std::string command_;

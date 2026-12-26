@@ -315,7 +315,117 @@ int test_labels_and_slides(const std::filesystem::path& dir) {
     return 0;
 }
 
+// Test signals made by the encoder, and a backup source that takes over from a silent one and gives it back.
+int test_signals() {
+    input::TestSignal signal;
+    CHECK(signal.parse("tone") && signal.parse("tone:440") && signal.parse("sweep") && signal.parse("noise") && signal.parse("channels"));
+    CHECK(!signal.parse("tone:5") && !signal.parse("tone:x") && !signal.parse("square"));
+    input::Spec spec;
+    CHECK(input::parse_spec("test:tone:997", spec) && spec.kind == input::Kind::Test);
+    CHECK(!input::parse_spec("test:buzz", spec) && !input::parse_spec("test:", spec));
+    std::vector<float> out;
+    CHECK(signal.parse("tone:1000"));
+    signal.read(48000, out);
+    float peak = 0.0F;
+    double sum = 0.0;
+    for (std::size_t i = 0; i < out.size(); i += 2) {
+        CHECK(out[i] == out[i + 1]);
+        peak = std::max(peak, std::fabs(out[i]));
+        sum += static_cast<double>(out[i]) * out[i];
+    }
+    CHECK(peak > 0.1255F && peak < 0.1260F);
+    CHECK(std::fabs(std::sqrt(sum / 48000.0) - 0.12589 / std::sqrt(2.0)) < 0.0005);
+    CHECK(signal.parse("channels"));
+    input::TestSignal pair;
+    CHECK(pair.parse("channels"));
+    pair.read(96000, out);
+    CHECK(out[2 * 100] != 0.0F && out[2 * 100 + 1] == 0.0F);
+    CHECK(out[2 * 48100] == 0.0F && out[2 * 48100 + 1] != 0.0F);
+    return 0;
+}
+
+int test_backup(const std::filesystem::path& folder) {
+    // ten seconds of silence, then ten of a level, as raw 16-bit stereo
+    std::string raw(48000 * 4 * 10, '\0');
+    for (int i = 0; i < 48000 * 10; ++i) {
+        raw += std::string("\x00\x20\x00\x20", 4);
+    }
+    save(folder / "main.raw", raw);
+    input::Settings settings;
+    CHECK(input::parse_spec("file:main.raw", settings.spec) && input::parse_spec("test:tone", settings.backup));
+    settings.backup_after_s = 2;
+    settings.backup_return_s = 1;
+    input::Source source;
+    CHECK(source.open(settings, folder.string(), false).empty());
+    CHECK(source.backup() != nullptr && !source.on_backup());
+    std::vector<float> out;
+    const auto run = [&](int seconds) {
+        for (int i = 0; i < seconds * 50; ++i) {
+            source.read(i, 960, out);
+        }
+    };
+    run(1);
+    CHECK(!source.on_backup() && out[10] == 0.0F);
+    run(2);
+    CHECK(source.on_backup() && source.backup_switches() == 1);
+    CHECK(std::any_of(out.begin(), out.end(), [](float v) { return std::fabs(v) > 0.05F; }));
+    run(7);  // ten seconds: the first source still has nothing
+    CHECK(source.on_backup());
+    run(2);  // it has had sound for more than a second
+    CHECK(!source.on_backup() && source.backup_switches() == 1);
+    CHECK(std::fabs(out[10] - 0.25F) < 0.001F);
+    input::Settings broken = settings;
+    CHECK(input::parse_spec("file:missing.raw", broken.backup));
+    input::Source other;
+    CHECK(other.open(broken, folder.string(), false).rfind("backup: ", 0) == 0);
+
+    service::Config config;
+    CHECK(service::parse_config("source = mp2\nbitrate_kbps = 128\ndab_input = test:tone\ndab_input_backup = test:noise\n"
+                                "dab_input_backup_after_s = 3\ndab_input_backup_return_s = 0\nstereo_alarm_after_s = 5\n"
+                                "superframe_file = x\n", config).empty());
+    CHECK(config.dab_input.backup.kind == input::Kind::Test && config.dab_input.backup_after_s == 3 && config.dab_input.backup_return_s == 0);
+    CHECK(config.stereo_alarm_after_s == 5);
+    CHECK(!service::parse_config("fm_input_backup = test:tone\n", config).empty());
+    CHECK(!service::parse_config("fm_input = test:tone\nfm_input_backup_after_s = 0\n", config).empty());
+    return 0;
+}
+
+int test_stereo_alarm() {
+    const auto feed = [](LevelMeter& meter, float left, float right) {
+        std::vector<float> block;
+        for (int i = 0; i < 1152; ++i) {
+            const float v = std::sin(static_cast<float>(i) * 0.13F);
+            block.push_back(left * v);
+            block.push_back(right * v);
+        }
+        for (int i = 0; i < 100; ++i) {
+            meter.push(block);
+        }
+    };
+    LevelMeter off;
+    off.configure(-60, 30);
+    feed(off, 0.5F, 0.0F);
+    CHECK(off.stereo_fault() == nullptr && off.json().find("stereo_fault") == std::string::npos);
+    const struct {
+        float left, right;
+        const char* fault;
+    } cases[] = {{0.5F, 0.0F, "right_silent"}, {0.0F, 0.5F, "left_silent"}, {0.5F, -0.5F, "out_of_phase"}, {0.5F, 0.5F, ""}, {0.0F, 0.0F, ""}};
+    for (const auto& c : cases) {
+        LevelMeter meter;
+        meter.configure(-60, 30);
+        meter.configure_stereo(2);
+        feed(meter, c.left, c.right);
+        const std::string found = meter.stereo_fault() ? meter.stereo_fault() : "";
+        CHECK(found == c.fault);
+        CHECK(meter.json().find(found.empty() ? "\"stereo_fault\":null" : "\"stereo_fault\":\"" + found + "\"") != std::string::npos);
+        feed(meter, 0.5F, 0.5F);
+        CHECK(meter.stereo_fault() == nullptr);
+    }
+    return 0;
+}
+
 }  // namespace
+
 
 int main() {
     const std::filesystem::path dir = std::filesystem::temp_directory_path() / "synwave_encoder_live_test";
@@ -331,6 +441,9 @@ int main() {
 #endif
     result = result != 0 ? result : test_edi(dir);
     result = result != 0 ? result : test_labels_and_slides(dir);
+    result = result != 0 ? result : test_signals();
+    result = result != 0 ? result : test_backup(dir);
+    result = result != 0 ? result : test_stereo_alarm();
     std::filesystem::remove_all(dir);
     return result;
 }
