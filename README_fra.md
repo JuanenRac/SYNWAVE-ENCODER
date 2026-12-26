@@ -45,7 +45,7 @@ GPL-3.0-or-later - see LICENSE
 | Technologies | C++20 |
 | Cible | Linux sur le module de calcul |
 | Licence | GPL-3.0-or-later |
-| Tests | 37 (`ctest`) |
+| Tests | 39 (`ctest`) |
 
 ## 📡 De quoi il s'agit
 
@@ -100,7 +100,7 @@ Non fait : plus d'un sous-champ de données par champ et la signalisation de l'a
 
 ### Entrées audio, EDI et données de programme
 
-`include/synwave/stream_input.hpp` fournit l'audio au service : un fichier en boucle, du PCM brut sur TCP, du RTP en L16 ou L24, de l'AES67 décrit par un fichier SDP, une carte son (USB comprise) via ALSA, un flux HTTP de type Icecast ou un programme de l'utilisateur. Une source à horloge propre est rééchantillonnée sur celle du service, les vumètres (crête, RMS, crête maintenue, écrêtage) et le silence sont signalés, et aucun décodeur d'audio compressé n'est inclus. Le multiplexeur est alimenté en EDI sur TCP ou UDP, avec PFT et Reed-Solomon si on le souhaite. L'étiquette dynamique peut alterner le titre et des messages de la station, et les images viennent d'un dossier surveillé. Les détails sont dans `docs/RUNNING.md`.
+`include/synwave/stream_input.hpp` fournit l'audio au service : un fichier en boucle, du PCM brut sur TCP, du RTP en L16 ou L24, de l'AES67 décrit par un fichier SDP, une carte son (USB comprise) via ALSA, un flux HTTP de type Icecast ou un programme de l'utilisateur. Une source à horloge propre est rééchantillonnée sur celle du service, les vumètres (crête, RMS, crête maintenue, écrêtage) et le silence sont signalés, et aucun décodeur d'audio compressé n'est inclus. Le multiplexeur est alimenté en EDI sur TCP ou UDP, avec PFT et Reed-Solomon si on le souhaite. L'étiquette dynamique peut alterner le titre et des messages de la station, et les images viennent d'un dossier surveillé. Les détails sont dans `docs/RUNNING.md`. Il accepte aussi une chaîne GStreamer (`gst:`), tout ce que VLC lit (`vlc:`) et un client JACK (`jack:`), à travers les programmes de ces projets ; aucun n'est inclus ni lié.
 
 ### Modes de canaux : matrice de prise en charge
 

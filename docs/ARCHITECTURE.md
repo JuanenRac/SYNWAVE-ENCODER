@@ -45,7 +45,7 @@ Not done: more than one data sub-field per field and the signalling of the appli
 
 ## Audio inputs, EDI and programme data
 
-`include/synwave/stream_input.hpp` gives the service its audio: a looped file, raw PCM over TCP, RTP with L16 or L24, AES67 described by an SDP file, a sound card (USB included) through ALSA, an Icecast style HTTP stream or a program of the user. A source with its own clock is resampled to that of the service, VU meters (peak, RMS, held peak, clipping) and silence are reported, and no decoder of compressed audio is included. The multiplexer is fed with EDI over TCP or UDP, with PFT and Reed-Solomon if wanted. The dynamic label can take turns between the title and station messages, and the slideshow comes from a watched folder. The details are in `docs/RUNNING.md`.
+`include/synwave/stream_input.hpp` gives the service its audio: a looped file, raw PCM over TCP, RTP with L16 or L24, AES67 described by an SDP file, a sound card (USB included) through ALSA, an Icecast style HTTP stream or a program of the user. A source with its own clock is resampled to that of the service, VU meters (peak, RMS, held peak, clipping) and silence are reported, and no decoder of compressed audio is included. The multiplexer is fed with EDI over TCP or UDP, with PFT and Reed-Solomon if wanted. The dynamic label can take turns between the title and station messages, and the slideshow comes from a watched folder. The details are in `docs/RUNNING.md`. It also takes a GStreamer pipeline (`gst:`), anything VLC plays (`vlc:`) and a JACK client (`jack:`), through the programs of those projects; none of them is contained or linked.
 
 ## Channel modes: support matrix
 

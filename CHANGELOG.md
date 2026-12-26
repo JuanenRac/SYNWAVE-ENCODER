@@ -4,6 +4,7 @@ All notable changes to this project are documented here.
 
 ## [Unreleased]
 
+- README files and architecture page (eight languages) brought up to date with what is merged. CodeQL action of the shared workflow brought up to date.
 - Audio inputs `gst:` (GStreamer pipeline or address), `vlc:` (anything VLC plays) and `jack:` (JACK client), through the programs of those projects; none is contained or linked.
 - The Layer II encoder takes less processor time (vector filter bank, tables made once).
 - A loaded computer: `command:` and `vlc:` inputs are now prefilled with 200 ms (`_prefill = off` for the behaviour before) and `tcp:` can be (`_prefill = on`), the pipe from a program holds some seconds of audio and `arecord` keeps half a second instead of 200 ms.
