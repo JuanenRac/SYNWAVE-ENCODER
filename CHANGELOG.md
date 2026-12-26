@@ -4,6 +4,7 @@ All notable changes to this project are documented here.
 
 ## [Unreleased]
 
+- Project manifest: maturity `functional` and evidence `simulator`, shown by the README files and the banner. Tried with automated tests and simulation, not on real hardware.
 - FM processor: a slow level control for each of the five bands, `band_agc` in a preset, off unless asked for, with target, speeds, range and gate of its own.
 - FM processor: switches `multiband_compressor` and `band_limiters` in a preset (both on unless asked otherwise); preset files without the new keys are read and sound as before.
 - `synwave-encoderd`: the status file gives the meters of the FM processor as `fm.processor`.
