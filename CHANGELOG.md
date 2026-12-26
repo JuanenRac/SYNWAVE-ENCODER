@@ -4,6 +4,8 @@ All notable changes to this project are documented here.
 
 ## [Unreleased]
 
+## [0.0.8] - Backup source, test signals, stereo alarm and more inputs
+
 - `synwave-encoderd`: backup source (`fm_input_backup`, `dab_input_backup`) that takes over when the input is missing or silent and gives it back; off unless one is named.
 - `synwave-encoderd`: test signals as an input (`test:tone`, `test:sweep`, `test:noise`, `test:channels`).
 - `synwave-encoderd`: stereo alarm (`stereo_alarm_after_s`, off unless set): one side silent or the two sides in opposite phase, in the status and levels files.
