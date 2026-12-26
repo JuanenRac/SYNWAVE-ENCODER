@@ -45,7 +45,7 @@ GPL-3.0-or-later - see LICENSE
 | Tecnología | C++20 |
 | Destino | Linux en el módulo de cómputo |
 | Licencia | GPL-3.0-or-later |
-| Pruebas | 37 (`ctest`) |
+| Pruebas | 39 (`ctest`) |
 
 ## 📡 Qué es
 
@@ -100,7 +100,7 @@ Sin hacer: más de un subcampo de datos por campo y la señalización de la apli
 
 ### Entradas de audio, EDI y datos del programa
 
-`include/synwave/stream_input.hpp` da el audio al servicio: un fichero en bucle, PCM sin comprimir por TCP, RTP con L16 o L24, AES67 descrito por un fichero SDP, una tarjeta de sonido (también USB) por ALSA, un flujo HTTP de tipo Icecast o un programa del usuario. Una fuente con reloj propio se remuestrea al del servicio, se informan los vúmetros (pico, RMS, pico retenido, saturación) y el silencio, y no se incluye ningún decodificador de audio comprimido. El multiplexor se alimenta con EDI por TCP o UDP, con PFT y Reed-Solomon si se quiere. La etiqueta dinámica puede alternar el título con mensajes de la emisora y las diapositivas salen de una carpeta vigilada. Los detalles están en `docs/RUNNING.md`.
+`include/synwave/stream_input.hpp` da el audio al servicio: un fichero en bucle, PCM sin comprimir por TCP, RTP con L16 o L24, AES67 descrito por un fichero SDP, una tarjeta de sonido (también USB) por ALSA, un flujo HTTP de tipo Icecast o un programa del usuario. Una fuente con reloj propio se remuestrea al del servicio, se informan los vúmetros (pico, RMS, pico retenido, saturación) y el silencio, y no se incluye ningún decodificador de audio comprimido. El multiplexor se alimenta con EDI por TCP o UDP, con PFT y Reed-Solomon si se quiere. La etiqueta dinámica puede alternar el título con mensajes de la emisora y las diapositivas salen de una carpeta vigilada. Los detalles están en `docs/RUNNING.md`. Admite además una tubería de GStreamer (`gst:`), cualquier cosa que reproduzca VLC (`vlc:`) y un cliente JACK (`jack:`), a través de los programas de esos proyectos; ninguno va incluido ni enlazado.
 
 ### Modos de canal: matriz de soporte
 

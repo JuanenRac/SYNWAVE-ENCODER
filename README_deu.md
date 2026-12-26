@@ -45,7 +45,7 @@ GPL-3.0-or-later - see LICENSE
 | Technik | C++20 |
 | Ziel | Linux auf dem Rechenmodul |
 | Lizenz | GPL-3.0-or-later |
-| Tests | 37 (`ctest`) |
+| Tests | 39 (`ctest`) |
 
 ## 📡 Worum es geht
 
@@ -100,7 +100,7 @@ Nicht umgesetzt: mehr als ein Datenunterfeld je Feld und die Signalisierung der 
 
 ### Audioeingänge, EDI und Programmdaten
 
-`include/synwave/stream_input.hpp` liefert dem Dienst das Audio: eine Datei in Schleife, unkomprimiertes PCM über TCP, RTP mit L16 oder L24, AES67 nach einer SDP-Datei, eine Soundkarte (auch USB) über ALSA, ein HTTP-Stream nach Icecast-Art oder ein Programm des Nutzers. Eine Quelle mit eigenem Takt wird auf den des Dienstes umgetastet, Aussteuerungsanzeigen (Spitze, RMS, gehaltene Spitze, Übersteuerung) und Stille werden gemeldet, und ein Decoder für komprimiertes Audio ist nicht enthalten. Der Multiplexer wird mit EDI über TCP oder UDP versorgt, auf Wunsch mit PFT und Reed-Solomon. Das dynamische Label kann zwischen Titel und Sendermeldungen wechseln, die Bilder kommen aus einem überwachten Ordner. Einzelheiten in `docs/RUNNING.md`.
+`include/synwave/stream_input.hpp` liefert dem Dienst das Audio: eine Datei in Schleife, unkomprimiertes PCM über TCP, RTP mit L16 oder L24, AES67 nach einer SDP-Datei, eine Soundkarte (auch USB) über ALSA, ein HTTP-Stream nach Icecast-Art oder ein Programm des Nutzers. Eine Quelle mit eigenem Takt wird auf den des Dienstes umgetastet, Aussteuerungsanzeigen (Spitze, RMS, gehaltene Spitze, Übersteuerung) und Stille werden gemeldet, und ein Decoder für komprimiertes Audio ist nicht enthalten. Der Multiplexer wird mit EDI über TCP oder UDP versorgt, auf Wunsch mit PFT und Reed-Solomon. Das dynamische Label kann zwischen Titel und Sendermeldungen wechseln, die Bilder kommen aus einem überwachten Ordner. Einzelheiten in `docs/RUNNING.md`. Außerdem nimmt er eine GStreamer-Pipeline (`gst:`), alles, was VLC abspielt (`vlc:`), und einen JACK-Client (`jack:`) an, über die Programme dieser Projekte; keines davon ist enthalten oder gelinkt.
 
 ### Kanalmodi: Unterstützungsmatrix
 

@@ -45,7 +45,7 @@ GPL-3.0-or-later - see LICENSE
 | Tecnologie | C++20 |
 | Destinazione | Linux sul modulo di calcolo |
 | Licenza | GPL-3.0-or-later |
-| Test | 37 (`ctest`) |
+| Test | 39 (`ctest`) |
 
 ## 📡 Che cos'è
 
@@ -100,7 +100,7 @@ Non fatto: più di un sottocampo dati per campo e la segnalazione dell'applicazi
 
 ### Ingressi audio, EDI e dati del programma
 
-`include/synwave/stream_input.hpp` fornisce l'audio al servizio: un file in ciclo, PCM grezzo su TCP, RTP con L16 o L24, AES67 descritto da un file SDP, una scheda audio (anche USB) tramite ALSA, un flusso HTTP di tipo Icecast o un programma dell'utente. Una sorgente con orologio proprio viene ricampionata su quello del servizio, VU meter (picco, RMS, picco mantenuto, saturazione) e silenzio sono segnalati e nessun decodificatore di audio compresso è incluso. Il multiplatore è alimentato con EDI su TCP o UDP, con PFT e Reed-Solomon se si vuole. L'etichetta dinamica può alternare il titolo a messaggi dell'emittente e le immagini arrivano da una cartella sorvegliata. I dettagli sono in `docs/RUNNING.md`.
+`include/synwave/stream_input.hpp` fornisce l'audio al servizio: un file in ciclo, PCM grezzo su TCP, RTP con L16 o L24, AES67 descritto da un file SDP, una scheda audio (anche USB) tramite ALSA, un flusso HTTP di tipo Icecast o un programma dell'utente. Una sorgente con orologio proprio viene ricampionata su quello del servizio, VU meter (picco, RMS, picco mantenuto, saturazione) e silenzio sono segnalati e nessun decodificatore di audio compresso è incluso. Il multiplatore è alimentato con EDI su TCP o UDP, con PFT e Reed-Solomon se si vuole. L'etichetta dinamica può alternare il titolo a messaggi dell'emittente e le immagini arrivano da una cartella sorvegliata. I dettagli sono in `docs/RUNNING.md`. Accetta anche una pipeline GStreamer (`gst:`), tutto ciò che VLC riproduce (`vlc:`) e un client JACK (`jack:`), tramite i programmi di quei progetti; nessuno è incluso né collegato.
 
 ### Modi dei canali: matrice di supporto
 
