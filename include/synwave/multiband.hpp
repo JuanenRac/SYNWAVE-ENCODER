@@ -103,7 +103,8 @@ private:
     unsigned long long bad_samples_ = 0;
 };
 
-// Phase rotator, slow level control, five bands with compressor and look-ahead limiter each, and the mix, at 48 kHz.
+// Phase rotator, slow level control, five bands with compressor and look-ahead limiter each, and the mix, at 48 kHz. Each
+// band can also have a slow level control of its own (band_agc, off unless asked for).
 // Both channels always get the same gain, so the stereo image does not move. It is a value: a copy continues from the same
 // state, which is how a change of preset is faded without a restart.
 class Multiband {
@@ -131,6 +132,11 @@ public:
             gain_[b] = dsp::db_to_linear(p_.band_gain_db[b]);
             ceiling_[b] = dsp::db_to_linear(p_.band_ceiling_db[b]);
             limiter_[b].set_release(p_.release_ms[b], kProcessorInputRateHz);
+            if (!p_.band_agc) {
+                band_agc_db_[b] = 0.0;
+                band_power_[b] = 0.0;
+                band_quick_[b] = 0.0;
+            }
         }
     }
 
@@ -146,15 +152,19 @@ public:
         std::array<double, kBands> right = split_right_.process(x.right);
         Stereo out;
         for (std::size_t b = 0; b < kBands; ++b) {
+            if (p_.band_agc) {
+                band_level_control(b, left[b], right[b]);
+            }
             const double peak = std::max(std::fabs(left[b]), std::fabs(right[b]));
             envelope_[b] += (peak > envelope_[b] ? attack_[b] : release_[b]) * (peak - envelope_[b]);
             envelope_[b] = envelope_[b] < 1e-30 ? 0.0 : envelope_[b];
             const double over = dsp::linear_to_db(envelope_[b]) - p_.threshold_db[b];
-            reduction_db_[b] = over > 0.0 ? over * (1.0 - 1.0 / p_.ratio) : 0.0;
+            reduction_db_[b] = p_.multiband_compressor && over > 0.0 ? over * (1.0 - 1.0 / p_.ratio) : 0.0;
             const double compress = reduction_db_[b] > 0.0 ? dsp::db_to_linear(-reduction_db_[b]) : 1.0;
             left[b] *= compress;
             right[b] *= compress;
-            limiter_[b].process(left[b], right[b], ceiling_[b]);
+            // Switched off, the limiter only delays, so the latency does not change.
+            limiter_[b].process(left[b], right[b], p_.band_limiters ? ceiling_[b] : kNoCeiling);
             out.left += left[b] * gain_[b];
             out.right += right[b] * gain_[b];
         }
@@ -163,8 +173,30 @@ public:
 
     double agc_gain_db() const { return agc_db_; }
     double reduction_db(std::size_t band) const { return reduction_db_[band]; }
+    double band_agc_gain_db(std::size_t band) const { return band_agc_db_[band]; }
 
 private:
+    static constexpr double kNoCeiling = 1e30;
+
+    // The same rule as level_control(), for one band: frozen under the gate, linked channels, bounded gain.
+    void band_level_control(std::size_t b, double& left, double& right) {
+        const double square = (left * left + right * right) / 2.0;
+        band_power_[b] += power_step_ * (square - band_power_[b]);
+        band_quick_[b] += quick_step_ * (square - band_quick_[b]);
+        band_power_[b] = band_power_[b] < 1e-30 ? 0.0 : band_power_[b];
+        band_quick_[b] = band_quick_[b] < 1e-30 ? 0.0 : band_quick_[b];
+        const double level = 10.0 * std::log10(std::max(band_power_[b], 1e-20));
+        if (level > p_.band_agc_gate_dbfs && 10.0 * std::log10(std::max(band_quick_[b], 1e-20)) > p_.band_agc_gate_dbfs) {
+            const double wanted = std::clamp(p_.band_agc_target_dbfs[b] - level, -p_.band_agc_range_db, p_.band_agc_range_db);
+            band_agc_db_[b] += std::clamp(wanted - band_agc_db_[b], -p_.band_agc_down_db_per_s / kProcessorInputRateHz,
+                                          p_.band_agc_up_db_per_s / kProcessorInputRateHz);
+        }
+        band_agc_db_[b] = std::clamp(band_agc_db_[b], -p_.band_agc_range_db, p_.band_agc_range_db);
+        const double gain = dsp::db_to_linear(band_agc_db_[b]);
+        left *= gain;
+        right *= gain;
+    }
+
     void level_control(Stereo& x) {
         if (!p_.agc_enabled) {
             agc_db_ = 0.0;
@@ -199,6 +231,9 @@ private:
     std::array<double, kBands> ceiling_{};
     std::array<double, kBands> envelope_{};
     std::array<double, kBands> reduction_db_{};
+    std::array<double, kBands> band_agc_db_{};
+    std::array<double, kBands> band_power_{};
+    std::array<double, kBands> band_quick_{};
     double agc_db_ = 0.0;
     double power_ = 0.0;
     double quick_ = 0.0;

@@ -81,7 +81,7 @@ Um módulo implementa `Codec`, regista uma fábrica no catálogo e escolhe-se co
 
 ### Processador de áudio multibanda para FM
 
-O `include/synwave/fm_processor.hpp` transforma áudio estéreo limpo a 48 kHz em áudio processado a 192 kHz com pré-ênfase, pronto para o gerador estéreo do SYNWAVE-MUX: corte de graves, rotador de fase, controlo lento de nível com porta de silêncio, cinco bandas com compressor e limitador antecipativo, pré-ênfase, ceifador com correção de sobre-impulsos e um limitador final que não deixa passar nenhuma amostra acima do teto configurado. O atraso é fixo (4,5 ms com as definições por omissão). O DAB+ não passa por ele. Só correu num computador, ainda nada o chama no equipamento e ninguém avaliou o seu som de ouvido; veja `docs/PROCESSOR.md`.
+O `include/synwave/fm_processor.hpp` transforma áudio estéreo limpo a 48 kHz em áudio processado a 192 kHz com pré-ênfase, pronto para o gerador estéreo do SYNWAVE-MUX: corte de graves, rotador de fase, controlo lento de nível com porta de silêncio, cinco bandas com compressor e limitador antecipativo, pré-ênfase, ceifador com correção de sobre-impulsos e um limitador final que não deixa passar nenhuma amostra acima do teto configurado. O atraso é fixo (4,5 ms com as definições por omissão). O DAB+ não passa por ele. Só correu num computador, ainda nada o chama no equipamento e ninguém avaliou o seu som de ouvido; veja `docs/PROCESSOR.md`. Cada banda pode ainda ter um controlo de nível lento próprio, desligado por predefinição, e os compressores e limitadores de banda podem ser desligados.
 
 ### Supertrama de áudio DAB+
 

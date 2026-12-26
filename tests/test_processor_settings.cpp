@@ -62,6 +62,23 @@ int main() {
     bad.drive_db = std::numeric_limits<double>::quiet_NaN();
     CHECK(!validate(bad).empty());
 
+    // The switches and the band AGC may be left out; left out, the sound is what it was.
+    CHECK(from_file.multiband_compressor && from_file.band_limiters && !from_file.band_agc);
+    ProcessorPreset switched;
+    CHECK(parse_preset(neutral + "multiband_compressor = off\nband_limiters = off\nband_agc = on\n"
+                                 "band_agc_target_dbfs = -30, -28, -26, -24, -22\nband_agc_up_db_per_s = 1\n"
+                                 "band_agc_down_db_per_s = 4\nband_agc_range_db = 9\nband_agc_gate_dbfs = -55\n",
+                       switched)
+              .empty());
+    CHECK(!switched.multiband_compressor && !switched.band_limiters && switched.band_agc && switched.band_agc_target_dbfs[4] == -22.0 &&
+          switched.band_agc_range_db == 9.0 && switched.band_agc_gate_dbfs == -55.0);
+    CHECK(refused(neutral + "band_agc = on\nband_agc = off\n"));
+    CHECK(refused(neutral + "band_agc = maybe\n"));
+    CHECK(refused(neutral + "band_agc_range_db = 30\n"));
+    CHECK(refused(neutral + "band_agc_target_dbfs = -24\n"));
+    CHECK(refused(neutral + "band_agc_gate_dbfs = -10\n"));
+    CHECK(refused(with("ratio = 3", "band_agc = on")));  // an optional key does not stand in for a required one
+
     ProcessorStation station;
     CHECK(parse_station(synwave::test::read_file((examples + "/processor.conf").c_str()), station).empty());
     CHECK(station.preemphasis_us == 50.0 && station.ceiling == 1.0 && station.cpu_recover_s == 60.0);

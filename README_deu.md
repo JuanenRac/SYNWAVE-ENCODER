@@ -81,7 +81,7 @@ Ein Plug-in implementiert `Codec`, registriert eine Fabrik im Katalog und wird m
 
 ### Multiband-Audioprozessor für FM
 
-`include/synwave/fm_processor.hpp` macht aus sauberem Stereo-Audio mit 48 kHz bearbeitetes Audio mit 192 kHz und Preemphasis, bereit für den Stereogenerator von SYNWAVE-MUX: Tiefensperre, Phasenrotator, langsame Pegelregelung mit Stille-Gate, fünf Bänder mit Kompressor und vorausschauendem Limiter, Preemphasis, Clipper mit Überschwingerkorrektur und ein Endlimiter, der kein Sample über die eingestellte Obergrenze lässt. Die Verzögerung ist fest (4,5 ms mit den Standardwerten). DAB+ läuft nicht hindurch. Er ist nur auf einem Computer gelaufen, auf dem Gerät ruft ihn noch nichts auf, und niemand hat seinen Klang nach Gehör beurteilt; siehe `docs/PROCESSOR.md`.
+`include/synwave/fm_processor.hpp` macht aus sauberem Stereo-Audio mit 48 kHz bearbeitetes Audio mit 192 kHz und Preemphasis, bereit für den Stereogenerator von SYNWAVE-MUX: Tiefensperre, Phasenrotator, langsame Pegelregelung mit Stille-Gate, fünf Bänder mit Kompressor und vorausschauendem Limiter, Preemphasis, Clipper mit Überschwingerkorrektur und ein Endlimiter, der kein Sample über die eingestellte Obergrenze lässt. Die Verzögerung ist fest (4,5 ms mit den Standardwerten). DAB+ läuft nicht hindurch. Er ist nur auf einem Computer gelaufen, auf dem Gerät ruft ihn noch nichts auf, und niemand hat seinen Klang nach Gehör beurteilt; siehe `docs/PROCESSOR.md`. Jedes Band kann zusätzlich eine eigene langsame Pegelregelung bekommen (ab Werk aus), und die Bandkompressoren und -begrenzer lassen sich abschalten.
 
 ### DAB+-Audio-Superframe
 

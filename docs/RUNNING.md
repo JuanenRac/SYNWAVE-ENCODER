@@ -38,7 +38,7 @@ The logical frames go to `superframe_file` (read by SYNWAVE-MUX as `input.N = fi
 
 ## FM path
 
-`fm_input` (48 kHz PCM from one of the audio inputs below) goes through the multiband processor into `fm_output_file`: raw 32-bit floats, two channels at 192 kHz with pre-emphasis. When audio is missing the processor gets silence (`starved_frames`).
+`fm_input` (48 kHz PCM from one of the audio inputs below) goes through the multiband processor into `fm_output_file`: raw 32-bit floats, two channels at 192 kHz with pre-emphasis. When audio is missing the processor gets silence (`starved_frames`). The status file gives the meters of the processor as `fm.processor`: preset, pre-emphasis, latency, chain in use, input and output peaks, gain of the level controls, reduction of each band and of the pre-emphasis boost, share of clipped samples and count of non-finite input samples; it is `null` without the FM path.
 
 ## Audio inputs
 

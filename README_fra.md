@@ -81,7 +81,7 @@ Un greffon implémente `Codec`, enregistre une fabrique dans le catalogue et se 
 
 ### Processeur audio multibande FM
 
-`include/synwave/fm_processor.hpp` transforme un audio stéréo propre à 48 kHz en audio traité à 192 kHz avec préaccentuation, prêt pour le générateur stéréo de SYNWAVE-MUX : coupe-bas, rotateur de phase, contrôle lent du niveau avec porte de silence, cinq bandes avec compresseur et limiteur anticipé, préaccentuation, écrêteur avec correction des dépassements et un limiteur final qui ne laisse aucun échantillon au-dessus du plafond configuré. Le retard est fixe (4,5 ms avec les réglages par défaut). Le DAB+ n'y passe pas. Il n'a tourné que sur un ordinateur, rien ne l'appelle encore sur l'équipement et personne n'a jugé son rendu à l'écoute ; voir `docs/PROCESSOR.md`.
+`include/synwave/fm_processor.hpp` transforme un audio stéréo propre à 48 kHz en audio traité à 192 kHz avec préaccentuation, prêt pour le générateur stéréo de SYNWAVE-MUX : coupe-bas, rotateur de phase, contrôle lent du niveau avec porte de silence, cinq bandes avec compresseur et limiteur anticipé, préaccentuation, écrêteur avec correction des dépassements et un limiteur final qui ne laisse aucun échantillon au-dessus du plafond configuré. Le retard est fixe (4,5 ms avec les réglages par défaut). Le DAB+ n'y passe pas. Il n'a tourné que sur un ordinateur, rien ne l'appelle encore sur l'équipement et personne n'a jugé son rendu à l'écoute ; voir `docs/PROCESSOR.md`. Chaque bande peut aussi avoir son propre contrôle de niveau lent, désactivé par défaut, et les compresseurs et limiteurs de bande peuvent être coupés.
 
 ### Supertrame audio DAB+
 

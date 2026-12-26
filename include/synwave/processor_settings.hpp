@@ -39,6 +39,15 @@ struct ProcessorPreset {
     std::array<double, kBands> band_ceiling_db = {0.0, 0.0, 0.0, 0.0, 0.0};    // of the limiter of each band
     std::array<double, kBands> band_gain_db = {0.0, 0.0, 0.0, 0.0, 0.0};       // mix
     double drive_db = 0.0;                     // into pre-emphasis and the final ceiling
+    // The keys below may be left out of a preset file; left out, they keep these values.
+    bool multiband_compressor = true;          // off: the bands are split and mixed without compression
+    bool band_limiters = true;                 // off: no limiter in each band (the final ceiling stays)
+    bool band_agc = false;                     // slow level control of each band, before its compressor
+    std::array<double, kBands> band_agc_target_dbfs = {-24.0, -24.0, -24.0, -24.0, -24.0};  // -48 to -6, RMS of the band
+    double band_agc_up_db_per_s = 0.5;         // 0 to 10
+    double band_agc_down_db_per_s = 2.0;       // 0 to 20
+    double band_agc_range_db = 6.0;            // plus and minus, 0 to 12
+    double band_agc_gate_dbfs = -50.0;         // -60 to -30: a band below this keeps its gain
 };
 
 // What belongs to the station and does not change with the sound.
@@ -141,6 +150,18 @@ inline std::string validate(const ProcessorPreset& p) {
     if (!between(p.drive_db, -12.0, 12.0)) {
         return "drive_db must be between -12 and 12";
     }
+    if (!detail::all_between(p.band_agc_target_dbfs, -48.0, -6.0)) {
+        return "band_agc_target_dbfs must be between -48 and -6";
+    }
+    if (!between(p.band_agc_up_db_per_s, 0.0, 10.0) || !between(p.band_agc_down_db_per_s, 0.0, 20.0)) {
+        return "band AGC rates must be 0 to 10 dB/s up and 0 to 20 dB/s down";
+    }
+    if (!between(p.band_agc_range_db, 0.0, 12.0)) {
+        return "band_agc_range_db must be between 0 and 12";
+    }
+    if (!between(p.band_agc_gate_dbfs, -60.0, -30.0)) {
+        return "band_agc_gate_dbfs must be between -60 and -30";
+    }
     return std::string();
 }
 
@@ -176,13 +197,14 @@ inline std::string validate(const ProcessorStation& s) {
     return std::string();
 }
 
-// Reads a preset file. It must state preset_format = 1 and every setting exactly once, so that a damaged or cut file, or one
-// of another format, is refused. On success the result is stored in `preset` and the returned string is empty; otherwise
+// Reads a preset file. It must state preset_format = 1 and every setting exactly once (the switches and the band AGC at most
+// once), so that a damaged or cut file, or one of another format, is refused. On success the result is stored in `preset` and the returned string is empty; otherwise
 // `preset` is left unchanged (the one in use stays).
 inline std::string parse_preset(std::string_view source, ProcessorPreset& preset) {
     ProcessorPreset p;
     bool format_seen = false;
-    std::array<bool, 19> seen{};
+    constexpr std::size_t kRequired = 19;  // the keys after these may be left out
+    std::array<bool, kRequired + 8> seen{};
     for (const text::Line& line : text::lines_of(source)) {
         const std::string where = "line " + std::to_string(line.number) + ": ";
         std::string key;
@@ -235,6 +257,14 @@ inline std::string parse_preset(std::string_view source, ProcessorPreset& preset
         list("band_ceiling_db", p.band_ceiling_db);
         list("band_gain_db", p.band_gain_db);
         number("drive_db", p.drive_db);
+        boolean("multiband_compressor", p.multiband_compressor);
+        boolean("band_limiters", p.band_limiters);
+        boolean("band_agc", p.band_agc);
+        list("band_agc_target_dbfs", p.band_agc_target_dbfs);
+        number("band_agc_up_db_per_s", p.band_agc_up_db_per_s);
+        number("band_agc_down_db_per_s", p.band_agc_down_db_per_s);
+        number("band_agc_range_db", p.band_agc_range_db);
+        number("band_agc_gate_dbfs", p.band_agc_gate_dbfs);
         if (!known) {
             return where + "unknown key " + key;
         }
@@ -250,10 +280,10 @@ inline std::string parse_preset(std::string_view source, ProcessorPreset& preset
         return "preset_format is missing";
     }
     std::size_t count = 0;
-    for (const bool value : seen) {
-        count += value ? 1U : 0U;
+    for (std::size_t i = 0; i < kRequired; ++i) {
+        count += seen[i] ? 1U : 0U;
     }
-    if (count != seen.size()) {
+    if (count != kRequired) {
         return "the preset does not state every setting";
     }
     const std::string problem = validate(p);
