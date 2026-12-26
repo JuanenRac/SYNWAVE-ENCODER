@@ -56,12 +56,17 @@ The logical frames go to `superframe_file` (read by SYNWAVE-MUX as `input.N = fi
 | `vlc:LOCATION` | Anything VLC plays: a file, `http`, `https`, HLS, `rtsp`, `srt` and more. Needs `cvlc`, which refuses to run as root. |
 | `jack:CLIENT` | A JACK client of that name with `_channels` input ports, which you connect (`jack_connect`, or a patchbay). Needs a running JACK server and GStreamer with its JACK plugin; PipeWire serves too. |
 | `command:...` | A program of yours that writes raw PCM. |
+| `test:...` | A test signal made by the service at -18 dBFS peak (`_gain_db` moves it): `test:tone` (1000 Hz) or `test:tone:HZ`, `test:sweep` (20 Hz to 20 kHz in 10 s), `test:noise` (white) and `test:channels` (a second of 1 kHz on the left alone, then one of 440 Hz on the right alone). |
 
 No decoder of compressed audio is included, and GStreamer, VLC and JACK are programs of their own that SYNWAVE neither contains nor links. Every word of a `gst:` or `vlc:` value reaches its program as one argument (no quote characters, no shell syntax). Titles of a stream are not read from `gst:` or `vlc:`. `command:` and `_decoder` run through the shell and need Linux, so only the operator of the machine should be able to write the configuration file.
 
 `dab_input` needs `source = aac` or `source = mp2` (the encoders of this repository) or `source = external`, where the external encoder is given 16-bit PCM on its standard input (Linux). `dab_input = fm` gives it the audio of `fm_input`.
 
 Other keys of each input: `_gain_db` (-24 to 24), `_interface` (address of the network port for RTP and AES67 multicast).
+
+### Backup source
+
+`fm_input_backup` or `dab_input_backup` names a second source, of any of the kinds above, with the same raw format settings. It takes over when the first one has given nothing or only silence for `_backup_after_s` seconds (10), and the first is taken back once it has had sound for `_backup_return_s` seconds (5; 0: at once). A file or a test signal as backup starts when it is needed, a file from its beginning; a live backup is read all the time. The status file gives `input.backup` with `active` and `switches`, and the meters show what goes out. There is none unless one is named.
 
 ### Clock drift
 
@@ -82,6 +87,8 @@ Each path has a VU meter on the audio it codes or processes, after the input gai
 ```
 
 Values are left and right in dBFS, -120.0 for digital silence. `peak_dbfs` and `rms_dbfs` cover the last 312 ms (RMS of a full scale sine is -3.0), `hold_dbfs` keeps the highest peak for 2 s, `clip` stays true for 2 s after a sample at full scale and `clip_samples` counts them since the start. A path without audio is `null`. `synwave-encoderd --config FILE --meter` draws the same as bars on the terminal. A path is reported as `silent` when every sample has stayed under `silence_threshold_db` (-60) for `silence_after_s` seconds (30; 0 switches it off). With `silence_exit = on` the service then ends with exit code 3, for a supervisor to act on.
+
+With `stereo_alarm_after_s` (0: off) each meter also carries `stereo_fault`: `left_silent`, `right_silent` or `out_of_phase` once that has lasted so long, `null` otherwise. Out of phase means that the two sides are so nearly opposite that a mono receiver would hear next to nothing.
 
 ## Label and slideshow
 

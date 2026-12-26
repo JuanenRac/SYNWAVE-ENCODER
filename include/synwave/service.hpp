@@ -109,6 +109,7 @@ struct Config {
     int silence_threshold_db = -60;
     unsigned silence_after_s = 30;  // 0: no silence detection
     bool silence_exit = false;      // end the service on silence, for a supervisor to act on
+    unsigned stereo_alarm_after_s = 0;  // one side silent or the sides opposed for this long is named; 0: off
     bool dry_run = false;        // --check: read files, open nothing
     std::string fm_output_file;
     std::string processor_file;  // station settings of the processor
@@ -249,6 +250,9 @@ inline std::string parse_config(std::string_view source, Config& config) {
             ok = text::to_bool(value, c.slide_fit);
         } else if (key == "silence_threshold_db") {
             ok = signed_number(-100, -10, c.silence_threshold_db);
+        } else if (key == "stereo_alarm_after_s") {
+            ok = text::to_unsigned(value, 10, 3600UL, whole);
+            c.stereo_alarm_after_s = static_cast<unsigned>(whole);
         } else if (key == "silence_after_s") {
             ok = text::to_unsigned(value, 10, 3600UL, whole);
             c.silence_after_s = static_cast<unsigned>(whole);
@@ -260,6 +264,14 @@ inline std::string parse_config(std::string_view source, Config& config) {
             } else {
                 ok = input::parse_spec(value, in->spec);
             }
+        } else if (in != nullptr && option == "_backup") {
+            ok = input::parse_spec(value, in->backup);
+        } else if (in != nullptr && option == "_backup_after_s") {
+            ok = text::to_unsigned(value, 10, 3600UL, whole) && whole >= 1;
+            in->backup_after_s = static_cast<unsigned>(whole);
+        } else if (in != nullptr && option == "_backup_return_s") {
+            ok = text::to_unsigned(value, 10, 3600UL, whole);
+            in->backup_return_s = static_cast<unsigned>(whole);
         } else if (in != nullptr && option == "_format") {
             ok = parse_sample_format(value, in->format.format);
         } else if (in != nullptr && option == "_downmix") {
@@ -357,6 +369,9 @@ inline std::string parse_config(std::string_view source, Config& config) {
     for (const input::Settings* in : {&c.fm_input, &c.dab_input}) {
         if (in->spec.kind != input::Kind::None && in->spec.kind != input::Kind::Sdp && in->format.channels > 2 && !in->downmix) {
             return "an input of more than two channels needs its _downmix = on";
+        }
+        if (in->backup.kind != input::Kind::None && in->spec.kind == input::Kind::None) {
+            return "a _backup needs the input it stands in for";
         }
         if (in->rate != 48000 && !in->resample) {
             return "an input at another rate than 48000 Hz needs its _resample = on";
@@ -498,9 +513,12 @@ public:
                 return "edi_udp cannot be used";
             }
         }
+        config_.fm_input.backup_threshold_db = config_.dab_input.backup_threshold_db = config.silence_threshold_db;
         dab_meter_.configure(config.silence_threshold_db, config.silence_after_s,
                              config.dab_input_is_fm ? config.fm_input.gain_db : config.dab_input.gain_db);
         fm_meter_.configure(config.silence_threshold_db, config.silence_after_s, config.fm_input.gain_db);
+        dab_meter_.configure_stereo(config.stereo_alarm_after_s);
+        fm_meter_.configure_stereo(config.stereo_alarm_after_s);
         if (config.source == Source::External) {
             std::string text;
             if (!read_file(path(config.external_file), text)) {
@@ -518,7 +536,7 @@ public:
                          (config.dab_input.spec.kind != input::Kind::None || config.dab_input_is_fm);
         if (config.dab_input.spec.kind != input::Kind::None) {
             dab_source_ = std::make_unique<input::Source>();
-            const std::string problem = dab_source_->open(config.dab_input, directory_, config.dry_run);
+            const std::string problem = dab_source_->open(config_.dab_input, directory_, config.dry_run);
             if (!problem.empty()) {
                 return "dab_input: " + problem;
             }
@@ -729,6 +747,10 @@ private:
         if (const input::LiveBuffer* live = source->live()) {
             out << ",\"drift_ppm\":" << live->ppm() << ",\"buffer_ms\":" << live->level_ms() << ",\"underruns\":" << live->underruns()
                 << ",\"overruns\":" << live->overruns() << ",\"drift_alarm\":" << (live->drift_alarm() ? "true" : "false");
+        }
+        if (const input::Source* spare = source->backup()) {
+            out << ",\"backup\":{\"kind\":\"" << spare->kind_name() << "\",\"active\":" << (source->on_backup() ? "true" : "false")
+                << ",\"switches\":" << source->backup_switches() << "}";
         }
         out << "}";
         return out.str();

@@ -18,6 +18,10 @@ namespace synwave::encoder {
 // another. Peak and RMS are those of the last 312 ms, so a reader at any rate gets a steady value; the held peak keeps the
 // highest sample for 2 s. A channel is flagged as clipping for 2 s after a sample at full scale. Silence is every sample of
 // both channels under the threshold for `after_s` seconds (0 switches the detection off).
+//
+// The stereo alarm (configure_stereo, off unless asked for) names a fault of the pair that silence does not show: one side
+// silent while the other has sound, or the two sides in opposite phase (a mono receiver would hear next to nothing), for so
+// many seconds in a row.
 class LevelMeter {
 public:
     static constexpr std::size_t kWindowBlocks = 13;  // 312 ms
@@ -31,8 +35,22 @@ public:
         clip_at_ = 0.999 * std::min(1.0, std::pow(10.0, gain_db / 20.0));
     }
 
+    void configure_stereo(unsigned after_s) { stereo_blocks_ = static_cast<unsigned long long>(after_s) * 1000ULL / 24ULL; }
+
+    // "left_silent", "right_silent", "out_of_phase", or null when there is none or the alarm is off.
+    const char* stereo_fault() const {
+        if (stereo_blocks_ == 0) {
+            return nullptr;
+        }
+        return left_quiet_ >= stereo_blocks_    ? "left_silent"
+               : right_quiet_ >= stereo_blocks_ ? "right_silent"
+               : opposed_ >= stereo_blocks_     ? "out_of_phase"
+                                                : nullptr;
+    }
+
     void push(const std::vector<float>& stereo) {
         Block block;
+        double product = 0.0;
         bool quiet = true;
         bool full_scale[2] = {};
         for (std::size_t i = 0; i + 1 < stereo.size(); i += 2) {
@@ -46,8 +64,15 @@ public:
                     ++clip_samples_;
                 }
             }
+            product += static_cast<double>(stereo[i]) * static_cast<double>(stereo[i + 1]);
             ++block.count;
         }
+        const bool left = block.peak[0] >= threshold_;
+        const bool right = block.peak[1] >= threshold_;
+        left_quiet_ = !left && right ? left_quiet_ + 1 : 0;
+        right_quiet_ = left && !right ? right_quiet_ + 1 : 0;
+        // correlation of the pair under -0.8: what a mono sum would leave is 20 dB or more under either side
+        opposed_ = left && right && product < -0.8 * std::sqrt(block.sum[0] * block.sum[1]) ? opposed_ + 1 : 0;
         window_[next_] = block;
         next_ = (next_ + 1) % kWindowBlocks;
         for (std::size_t c = 0; c < 2; ++c) {
@@ -86,7 +111,11 @@ public:
         return "{\"peak_dbfs\":" + pair(peak_db(0), peak_db(1)) + ",\"rms_dbfs\":" + pair(rms_db(0), rms_db(1)) +
                ",\"hold_dbfs\":" + pair(hold_db(0), hold_db(1)) + ",\"clip\":[" + (clipping(0) ? "true" : "false") + "," +
                (clipping(1) ? "true" : "false") + "],\"clip_samples\":" + std::to_string(clip_samples_) +
-               ",\"silent\":" + (silent() ? "true" : "false") + ",\"silent_s\":" + std::to_string(silent_seconds()) + "}";
+               ",\"silent\":" + (silent() ? "true" : "false") + ",\"silent_s\":" + std::to_string(silent_seconds()) +
+               (stereo_blocks_ == 0 ? std::string()
+                                    : std::string(",\"stereo_fault\":") +
+                                          (stereo_fault() ? "\"" + std::string(stereo_fault()) + "\"" : std::string("null"))) +
+               "}";
     }
 
     // One line for a terminal: a bar of RMS from -60 to 0 dBFS per channel, the held peak marked in it.
@@ -105,7 +134,8 @@ public:
             std::snprintf(value, sizeof(value), "%6.1f", hold_db(c));
             line += std::string(c == 0 ? " L [" : "  R [") + cells + "] " + value + (clipping(c) ? " CLIP" : "     ");
         }
-        return line + (silent() ? "  SILENT" : "");
+        line += silent() ? "  SILENT" : "";
+        return stereo_fault() ? line + "  " + stereo_fault() : line;
     }
 
 private:
@@ -129,6 +159,10 @@ private:
     unsigned long long after_blocks_ = 1250;
     unsigned long long quiet_blocks_ = 0;
     unsigned long long clip_samples_ = 0;
+    unsigned long long stereo_blocks_ = 0;
+    unsigned long long left_quiet_ = 0;
+    unsigned long long right_quiet_ = 0;
+    unsigned long long opposed_ = 0;
     Block window_[kWindowBlocks];
     std::size_t next_ = 0;
     double held_[2] = {};
