@@ -26,7 +26,7 @@ A plug-in implements `Codec`, registers a factory in the catalog and is chosen w
 
 ## Multiband FM audio processor
 
-`include/synwave/fm_processor.hpp` turns clean stereo audio at 48 kHz into processed audio at 192 kHz with pre-emphasis, ready for the stereo generator of SYNWAVE-MUX: low cut, phase rotator, slow level control with a silence gate, five bands with compressor and look-ahead limiter, pre-emphasis, clipper with overshoot correction and a final limiter that lets no sample above the configured ceiling. The delay is fixed (4.5 ms with the default settings). DAB+ does not go through it. It has run on a computer only, nothing calls it yet on the equipment and nobody has judged its sound by listening; see `docs/PROCESSOR.md`.
+`include/synwave/fm_processor.hpp` turns clean stereo audio at 48 kHz into processed audio at 192 kHz with pre-emphasis, ready for the stereo generator of SYNWAVE-MUX: low cut, phase rotator, slow level control with a silence gate, five bands with compressor and look-ahead limiter, pre-emphasis, clipper with overshoot correction and a final limiter that lets no sample above the configured ceiling. The delay is fixed (4.5 ms with the default settings). DAB+ does not go through it. It has run on a computer only, nothing calls it yet on the equipment and nobody has judged its sound by listening; see `docs/PROCESSOR.md`. Each band can also have a slow level control of its own, off by default, and the band compressors and limiters can be switched off.
 
 ## DAB+ audio super frame
 

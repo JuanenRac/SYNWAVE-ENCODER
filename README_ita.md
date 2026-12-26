@@ -81,7 +81,7 @@ Un plug-in implementa `Codec`, registra una fabbrica nel catalogo e si sceglie c
 
 ### Processore audio multibanda FM
 
-`include/synwave/fm_processor.hpp` trasforma audio stereo pulito a 48 kHz in audio processato a 192 kHz con pre-enfasi, pronto per il generatore stereo di SYNWAVE-MUX: taglio dei bassi, rotatore di fase, controllo lento del livello con gate di silenzio, cinque bande con compressore e limitatore anticipato, pre-enfasi, clipper con correzione delle sovraelongazioni e un limitatore finale che non lascia passare campioni sopra il tetto configurato. Il ritardo è fisso (4,5 ms con le impostazioni predefinite). Il DAB+ non lo attraversa. È stato eseguito solo su un computer, sull'apparato nulla lo richiama ancora e nessuno ne ha giudicato il suono all'ascolto; vedi `docs/PROCESSOR.md`.
+`include/synwave/fm_processor.hpp` trasforma audio stereo pulito a 48 kHz in audio processato a 192 kHz con pre-enfasi, pronto per il generatore stereo di SYNWAVE-MUX: taglio dei bassi, rotatore di fase, controllo lento del livello con gate di silenzio, cinque bande con compressore e limitatore anticipato, pre-enfasi, clipper con correzione delle sovraelongazioni e un limitatore finale che non lascia passare campioni sopra il tetto configurato. Il ritardo è fisso (4,5 ms con le impostazioni predefinite). Il DAB+ non lo attraversa. È stato eseguito solo su un computer, sull'apparato nulla lo richiama ancora e nessuno ne ha giudicato il suono all'ascolto; vedi `docs/PROCESSOR.md`. Ogni banda può avere anche un proprio controllo lento del livello, spento per impostazione predefinita, e i compressori e limitatori di banda si possono spegnere.
 
 ### Supertrama audio DAB+
 
