@@ -31,6 +31,7 @@ struct ProcessorMeters {
     double output_peak = 0.0;
     double agc_gain_db = 0.0;
     std::array<double, kBands> band_reduction_db{};  // largest compressor reduction
+    std::array<double, kBands> band_agc_gain_db{};   // of each band now; 0 while its AGC is off
     double hf_reduction_db = 0.0;                    // largest reduction of the pre-emphasis boost, at most 60 dB
     double clip_percent = 0.0;                       // share of output samples that the clipper touched
     double cpu_load = 0.0;                           // last value reported by the host
@@ -179,6 +180,9 @@ public:
         }
         meters_.clip_percent = 100.0 * static_cast<double>(clips_) / static_cast<double>(metered_ * dsp::Upsampler4::kFactor);
         meters_.agc_gain_db = mode_ == ChainMode::Full ? band_.agc_gain_db() : 0.0;
+        for (std::size_t b = 0; b < kBands; ++b) {
+            meters_.band_agc_gain_db[b] = mode_ == ChainMode::Full ? band_.band_agc_gain_db(b) : 0.0;
+        }
         meters_.cpu_load = load_;
         meters_.bad_samples = input_.bad_samples();
         meters_.mode = mode_;

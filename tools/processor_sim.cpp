@@ -151,6 +151,10 @@ int main(int argc, char** argv) {
         ProcessorMeters m;
         if (done >= next_report && processor.take_meters(m)) {
             next_report += rate;
+            if (preset.band_agc) {
+                std::printf("band agc=%+.1f/%+.1f/%+.1f/%+.1f/%+.1f dB\n", m.band_agc_gain_db[0], m.band_agc_gain_db[1],
+                            m.band_agc_gain_db[2], m.band_agc_gain_db[3], m.band_agc_gain_db[4]);
+            }
             std::printf("t=%llu s in=%.3f out=%.3f agc=%+.1f dB bands=%.1f/%.1f/%.1f/%.1f/%.1f dB hf=%.1f dB clip=%.2f%% %s\n", done / rate,
                         m.input_peak, m.output_peak, m.agc_gain_db, m.band_reduction_db[0], m.band_reduction_db[1], m.band_reduction_db[2],
                         m.band_reduction_db[3], m.band_reduction_db[4], m.hf_reduction_db, m.clip_percent,

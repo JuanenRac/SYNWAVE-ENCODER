@@ -642,6 +642,7 @@ public:
             << "},\"label\":\"" << label_source_ << "\",\"fm\":{\"on\":" << (processor_ ? "true" : "false")
             << ",\"starved_frames\":" << fm_starved_ << ",\"silent_frames\":" << fm_silent_ << ",\"peak\":" << fm_peak_
             << ",\"input\":" << input_status(fm_source_.get()) << ",\"level\":" << level_status(fm_meter_, processor_ != nullptr)
+            << ",\"processor\":" << processor_status()
             << "},\"output_errors\":" << superframes_.errors() + fm_output_.errors() << "}\n";
         return out.str();
     }
@@ -729,6 +730,34 @@ private:
         for (const auto& sender : datagrams_) {
             sender->send(packet);
         }
+    }
+
+    // The meters of the audio processor, over the last tenth of a second or more; null before the first reading.
+    std::string processor_status() const {
+        if (!processor_ || !processor_metered_) {
+            return "null";
+        }
+        const ProcessorMeters& m = processor_meters_;
+        std::ostringstream out;
+        const auto list = [&out](const std::array<double, kBands>& values) {
+            for (std::size_t b = 0; b < kBands; ++b) {
+                out << (b == 0 ? "[" : ",") << values[b];
+            }
+            out << "]";
+        };
+        out << "{\"preset\":\"";
+        for (const char c : processor_->preset().name) {  // a name is printable ASCII
+            out << (c == '"' || c == '\\' ? "\\" : "") << c;
+        }
+        out << "\",\"preemphasis_us\":" << processor_preemphasis_us_ << ",\"latency_ms\":" << processor_->latency_ms()
+            << ",\"chain\":\"" << (m.mode == ChainMode::Full ? "full" : "minimal") << "\",\"input_peak\":" << m.input_peak
+            << ",\"output_peak\":" << m.output_peak << ",\"agc_gain_db\":" << m.agc_gain_db << ",\"band_agc_gain_db\":";
+        list(m.band_agc_gain_db);
+        out << ",\"band_reduction_db\":";
+        list(m.band_reduction_db);
+        out << ",\"hf_reduction_db\":" << m.hf_reduction_db << ",\"clip_percent\":" << m.clip_percent
+            << ",\"bad_samples\":" << m.bad_samples << "}";
+        return out.str();
     }
 
     static std::string level_status(const LevelMeter& meter, bool on) { return on ? meter.json() : "null"; }
@@ -1374,6 +1403,7 @@ private:
             return "cannot write " + config_.fm_output_file;
         }
         processor_ = std::make_unique<FmProcessor>(station, preset);
+        processor_preemphasis_us_ = station.preemphasis_us;
         return std::string();
     }
 
@@ -1383,6 +1413,7 @@ private:
         fm_silent_ = silent ? fm_silent_ + 1 : 0;
         std::vector<float> out;
         processor_->process(samples.data(), samples.size(), out);
+        processor_metered_ = processor_->take_meters(processor_meters_) || processor_metered_;
         fm_peak_ = 0.0F;
         for (const float v : out) {
             fm_peak_ = std::max(fm_peak_, v < 0 ? -v : v);
@@ -1428,6 +1459,9 @@ private:
     std::int64_t restart_ms_ = 0;
 
     std::unique_ptr<FmProcessor> processor_;
+    ProcessorMeters processor_meters_;
+    bool processor_metered_ = false;
+    double processor_preemphasis_us_ = 0.0;
     std::unique_ptr<input::Source> fm_source_;
     RollingFile fm_output_;
 

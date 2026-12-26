@@ -271,9 +271,66 @@ int inputs_meters_and_gain() {
     return 0;
 }
 
+int band_agc_and_switches() {
+    ProcessorPreset plain;
+    plain.phase_rotator = false;
+    plain.agc_enabled = false;
+    ProcessorPreset levelled = plain;
+    levelled.band_agc = true;
+    levelled.band_agc_up_db_per_s = 10.0;
+    levelled.band_agc_down_db_per_s = 20.0;
+
+    // A quiet tone in the second band is raised, a loud one in the fourth is turned down, each within the range.
+    FmProcessor quiet(ProcessorStation(), levelled);
+    run(quiet, stereo(96000, tone(250, 0.02)));
+    ProcessorMeters meters;
+    CHECK(quiet.take_meters(meters));
+    CHECK(meters.band_agc_gain_db[1] > 5.9 && meters.band_agc_gain_db[1] <= 6.0 && std::fabs(meters.band_agc_gain_db[3]) < 0.1);
+    FmProcessor loud(ProcessorStation(), levelled);
+    run(loud, stereo(96000, tone(3000, 0.9)));
+    CHECK(loud.take_meters(meters));
+    CHECK(meters.band_agc_gain_db[3] < -5.9 && meters.band_agc_gain_db[3] >= -6.0);
+
+    // Under the gate nothing is raised; switched off, the gain is zero.
+    FmProcessor silent(ProcessorStation(), levelled);
+    run(silent, stereo(48000, noise(0.001, 21)));
+    CHECK(silent.take_meters(meters));
+    for (const double gain : meters.band_agc_gain_db) {
+        CHECK(gain == 0.0);
+    }
+    CHECK(loud.set_preset(plain).empty());
+    run(loud, stereo(9600, tone(3000, 0.9)));
+    CHECK(loud.take_meters(meters) && meters.band_agc_gain_db[3] == 0.0);
+
+    // Off is the sound as it was, sample by sample.
+    ProcessorPreset unused = plain;
+    unused.band_agc_range_db = 12.0;
+    FmProcessor before(ProcessorStation(), plain);
+    FmProcessor after(ProcessorStation(), unused);
+    const std::vector<float> input = stereo(9600, noise(0.8, 22));
+    CHECK(run(before, input) == run(after, input));
+
+    // Each switch off: the compressor reports nothing, the latency stays and the ceiling still holds.
+    ProcessorStation station;
+    station.ceiling = 0.8;
+    ProcessorPreset open = levelled;
+    open.multiband_compressor = false;
+    open.band_limiters = false;
+    open.drive_db = 12.0;
+    open.input_gain_db = 12.0;
+    FmProcessor bare(station, open);
+    CHECK(bare.latency_ms() == before.latency_ms());
+    CHECK(peak_of(run(bare, stereo(48000, noise(1.0, 23)))) <= 0.8 + 1e-6);
+    CHECK(bare.take_meters(meters));
+    for (const double reduction : meters.band_reduction_db) {
+        CHECK(reduction == 0.0);
+    }
+    return 0;
+}
+
 }  // namespace
 
 int main() {
     return ceiling_is_never_passed() || little_is_left_at_the_pilot() || silence_does_not_raise_the_noise() || presets_change_on_air() ||
-           overload_takes_the_minimal_chain_and_comes_back() || latency_is_fixed_and_as_published() || inputs_meters_and_gain();
+           overload_takes_the_minimal_chain_and_comes_back() || latency_is_fixed_and_as_published() || inputs_meters_and_gain() || band_agc_and_switches();
 }

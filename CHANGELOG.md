@@ -4,6 +4,10 @@ All notable changes to this project are documented here.
 
 ## [Unreleased]
 
+- FM processor: a slow level control for each of the five bands, `band_agc` in a preset, off unless asked for, with target, speeds, range and gate of its own.
+- FM processor: switches `multiband_compressor` and `band_limiters` in a preset (both on unless asked otherwise); preset files without the new keys are read and sound as before.
+- `synwave-encoderd`: the status file gives the meters of the FM processor as `fm.processor`.
+
 ## [0.0.8] - Backup source, test signals, stereo alarm and more inputs
 
 - `synwave-encoderd`: backup source (`fm_input_backup`, `dab_input_backup`) that takes over when the input is missing or silent and gives it back; off unless one is named.

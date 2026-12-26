@@ -105,6 +105,9 @@ int test_network_and_fm(const std::filesystem::path& dir) {
     const Bytes first = contribution::af_packet(0, 5, Bytes(192, 0));
     CHECK(first.size() > 192 + 12);
     CHECK(load(dir / "processed.f32").size() == 20U * service::kFmFramesPerTick * 4 * 2 * sizeof(float));
+    const std::string status = s.status();
+    CHECK(status.find("\"processor\":{\"preset\":\"neutral\",\"preemphasis_us\":50,") != std::string::npos);
+    CHECK(status.find("\"band_reduction_db\":[") != std::string::npos && status.find("\"clip_percent\":") != std::string::npos);
     return 0;
 }
 
